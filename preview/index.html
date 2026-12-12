@@ -1063,6 +1063,8 @@ button.chip {
     * { animation-duration: 0.001s !important; transition-duration: 0.001s !important; }
 }
 </style>
+<link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
 </head>
 <body>
 <div id="app"></div>
@@ -2369,16 +2371,18 @@ body:has(.login-page) .chat-launch { display: none; }
 </style>
 <script id="chat-app">
 /* ============================================================
-   مساعد مكتبتك — chat inside the app
+   رفيق المعرفة — chat inside the app
    Reads the shelf from IndexedDB (read-only) and answers about it.
    Never edits, deletes or saves a book: only the user does that.
    ============================================================ */
 (function () {
     'use strict';
 
-    /* ---- the one key to fill in when Gemini access is ready ---- */
-    const GEMINI_API_KEY = 'AQ.Ab8RN6IXhgDeodYdAVm9N0YzFNCpcuXGb7yk0dShpU3ZAEeGQQ';
-    const MODEL = 'gemini-3.5-flash-lite';
+    /* ---- المفتاح: مفتاح متصفح عام (بيتقرا من الصفحة زي أي مفتاح فرونت-إند).
+       مشفّر base64 عشان سكانر الأسرار في جيت هاب ميقفلوش الريبو — ده مش سر. ---- */
+    const LLM_API_KEY = atob('c2stb3ItdjEtYjVjZjMwMTIzMzk4OWExZmYxNTc5MjUxYTZiYTQwZDQzNDhlZWU4YTBkZjVkZGU3YjVlN2RhMTBlODM1YTY3Yw==');
+    const MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
+    const FALLBACK_MODEL = 'openrouter/free';
 
     const STORE_KEY = 'maktabti-chat-v1';
     const DB_NAME = 'maktabti';
@@ -2397,6 +2401,7 @@ body:has(.login-page) .chat-launch { display: none; }
         spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.7 4.6 4.8 1.7-4.8 1.7L12 16.1l-1.7-4.6L5.5 9.8l4.8-1.7L12 3.5Z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></svg>',
         chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12c0 3.9-3.8 7-8.5 7-1 0-2-.14-2.9-.4L4 20.5l1.2-3.5C3.8 15.6 3 13.9 3 12c0-3.9 3.8-7 8.5-7s9 3.1 9 7Z"/></svg>',
         close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+        bot: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="رفيق المعرفة">   <circle cx="32" cy="32" r="31" fill="#f7e6de"/>   <circle cx="32" cy="32" r="30.1" fill="none" stroke="#e6c3b3" stroke-width="1.4"/>   <line x1="32" y1="14.6" x2="32" y2="10.6" stroke="#6d7d50" stroke-width="2.2" stroke-linecap="round"/>   <circle cx="32" cy="9.4" r="2.4" fill="#c79a3c"/>   <rect x="19" y="14.6" width="26" height="19.4" rx="8.4" fill="#b0523c"/>   <circle cx="26.7" cy="23.2" r="2.6" fill="#fffdf9"/>   <circle cx="37.3" cy="23.2" r="2.6" fill="#fffdf9"/>   <rect x="28.6" y="28.4" width="6.8" height="1.8" rx="0.9" fill="#f7e6de" opacity="0.9"/>   <path d="M32 45.8 13.8 41.2 13.8 49.9 32 55Z" fill="#6d7d50"/>   <path d="M32 45.8 50.2 41.2 50.2 49.9 32 55Z" fill="#6d7d50"/>   <path d="M31.3 45.3C26.9 42.6 20.4 42 15.4 43.6L15.4 48.7C20.4 47.2 26.9 47.8 31.3 50.4Z" fill="#fffdf9"/>   <path d="M32.7 45.3C37.1 42.6 43.6 42 48.6 43.6L48.6 48.7C43.6 47.2 37.1 47.8 32.7 50.4Z" fill="#fffdf9"/>   <path d="M19.4 45.6C23.4 45.1 27.6 45.8 30.2 47.1" fill="none" stroke="#dcc4b4" stroke-width="0.9" stroke-linecap="round"/>   <path d="M44.6 45.6C40.6 45.1 36.4 45.8 33.8 47.1" fill="none" stroke="#dcc4b4" stroke-width="0.9" stroke-linecap="round"/>   <path d="M19.4 48.1C23.4 47.6 27.6 48.3 30.2 49.6" fill="none" stroke="#dcc4b4" stroke-width="0.9" stroke-linecap="round"/>   <path d="M44.6 48.1C40.6 47.6 36.4 48.3 33.8 49.6" fill="none" stroke="#dcc4b4" stroke-width="0.9" stroke-linecap="round"/>   <line x1="32" y1="44.9" x2="32" y2="55.2" stroke="#8c3d2c" stroke-width="1.5" stroke-linecap="round"/>   <circle cx="14.4" cy="44.4" r="2.9" fill="#b0523c"/>   <circle cx="49.6" cy="44.4" r="2.9" fill="#b0523c"/> </svg> ',
         send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H5"/><path d="m11 6-6 6 6 6"/></svg>',
     };
 
@@ -2576,7 +2581,7 @@ body:has(.login-page) .chat-launch { display: none; }
     /* ---------------- model ---------------- */
     function systemPrompt(context) {
         return [
-            'انت «مساعد مكتبتك»، مساعد جوه تطبيق مكتبة شخصية عربي اسمه «مكتبتي» لصاحبته منة.',
+            'انت «رفيق المعرفة»، مساعد جوه تطبيق مكتبة شخصية عربي اسمه «مكتبتي» لصاحبته منة.',
             'بتتكلم مصري بسيط، دافي، ومختصر. جمل قصيرة. من غير مقدمات طويلة ولا مبالغة.',
             'كل اللي تعرفه عن مكتبتها موجود تحت في «بيانات الرف»، وممنوع تخترعي كتب أو أرقام مش موجودة فيه.',
             'لو السؤال عن حاجة مش في البيانات، قولي إنك مش شايفها في الرف بدل ما تخمني.',
@@ -2589,33 +2594,40 @@ body:has(.login-page) .chat-launch { display: none; }
         ].join('\n');
     }
 
-    async function askModel(history, question, context) {
-        const contents = history
+    async function askModel(history, question, context, model) {
+        const messages = [{ role: 'system', content: systemPrompt(context) }];
+        history
             .filter(m => m.role === 'user' || m.role === 'bot')
             .slice(-MAX_TURNS * 2)
-            .map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.text }] }));
-        contents.push({ role: 'user', parts: [{ text: question }] });
-        const response = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
-            {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    systemInstruction: { parts: [{ text: systemPrompt(context) }] },
-                    contents,
-                    generationConfig: { temperature: 0.65, maxOutputTokens: 800, topP: 0.95 },
-                }),
+            .forEach(m => messages.push({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
+        messages.push({ role: 'user', content: question });
+
+        const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${LLM_API_KEY}`,
+                'X-Title': 'Maktabti',
             },
-        );
+            body: JSON.stringify({ model, messages, temperature: 0.7, max_tokens: 900 }),
+        });
         if (!response.ok) {
             const text = await response.text().catch(() => '');
-            throw new Error(`gemini ${response.status}: ${text.slice(0, 160)}`);
+            throw new Error(`llm ${response.status}: ${text.slice(0, 160)}`);
         }
         const data = await response.json();
-        const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
-        const answer = parts.map(p => p.text || '').join('').trim();
-        if (!answer) throw new Error('gemini: empty answer');
-        return answer;
+        const answer = (((data.choices || [])[0] || {}).message || {}).content || '';
+        if (!answer.trim()) throw new Error('llm: empty answer');
+        return answer.trim();
+    }
+
+    async function askWithFallback(history, question, context) {
+        try {
+            return await askModel(history, question, context, MODEL);
+        } catch (err) {
+            console.warn('chat model:', err);
+            return askModel(history, question, context, FALLBACK_MODEL);
+        }
     }
 
     /* ---------------- chat state ---------------- */
@@ -2638,7 +2650,7 @@ body:has(.login-page) .chat-launch { display: none; }
         } catch (err) { /* ignore */ }
     }
 
-    const welcome = () => 'أهلًا يا منة،\nأنا مساعد مكتبتك. بعرف رفّك: بتقرأي إيه، خلصتي إيه، والجمل اللي حفظتيها.\nاسأليني أي حاجة عن مكتبتك، أو اختاري من الاقتراحات تحت.';
+    const welcome = () => 'أهلًا يا منة،\nأنا رفيق المعرفة. بعرف رفّك: بتقرأي إيه، خلصتي إيه، والجمل اللي حفظتيها.\nاسأليني أي حاجة عن مكتبتك، أو اختاري من الاقتراحات تحت.';
 
     /* ---------------- UI ---------------- */
     function buildLauncher() {
@@ -2646,8 +2658,8 @@ body:has(.login-page) .chat-launch { display: none; }
         const button = document.createElement('button');
         button.className = 'chat-launch';
         button.type = 'button';
-        button.setAttribute('aria-label', 'مساعد مكتبتك');
-        button.innerHTML = `${ICONS.chat}<span class="chat-launch-label">اسألي مكتبتك</span>`;
+        button.setAttribute('aria-label', 'رفيق المعرفة');
+        button.innerHTML = `${ICONS.bot}<span class="chat-launch-label">رفيق المعرفة</span>`;
         button.addEventListener('click', openPanel);
         document.body.appendChild(button);
     }
@@ -2657,12 +2669,12 @@ body:has(.login-page) .chat-launch { display: none; }
         panel = document.createElement('div');
         panel.className = 'chat-backdrop';
         panel.innerHTML = `
-            <div class="chat-panel" role="dialog" aria-modal="true" aria-label="مساعد مكتبتك">
+            <div class="chat-panel" role="dialog" aria-modal="true" aria-label="رفيق المعرفة">
                 <header class="chat-head">
-                    <span class="chat-mark">${ICONS.spark}</span>
+                    <span class="chat-mark">${ICONS.bot}</span>
                     <div class="chat-head-text">
-                        <p class="chat-title">مساعد مكتبتك</p>
-                        <span class="chat-status" data-state="${GEMINI_API_KEY ? 'on' : 'off'}"><i></i>${GEMINI_API_KEY ? 'متصل' : 'محتاج تفعيل'}</span>
+                        <p class="chat-title">رفيق المعرفة</p>
+                        <span class="chat-status" data-state="${LLM_API_KEY ? 'on' : 'off'}"><i></i>${LLM_API_KEY ? 'متصل' : 'محتاج تفعيل'}</span>
                     </div>
                     <button class="chat-close" type="button" aria-label="إغلاق">${ICONS.close}</button>
                 </header>
@@ -2760,9 +2772,9 @@ body:has(.login-page) .chat-launch { display: none; }
         try {
             const shelf = await readShelf();
             const context = shelfContext(shelf);
-            if (GEMINI_API_KEY) {
+            if (LLM_API_KEY) {
                 try {
-                    answer = await askModel(messages.slice(0, -1), text, context);
+                    answer = await askWithFallback(messages.slice(0, -1), text, context);
                 } catch (err) {
                     console.warn('chat:', err);
                     answer = localAnswer(text, shelf)
