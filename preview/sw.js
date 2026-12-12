@@ -1,5 +1,5 @@
 /* Service worker — makes the app open and read offline after the first visit. */
-const VERSION = 'chat-v1';
+const VERSION = 'chat-v2';
 const CACHE = 'maktabti-preview-' + VERSION;
 const SHELL = './index.html';
 const ASSETS = [
@@ -62,7 +62,7 @@ self.addEventListener('fetch', event => {
     if (request.mode === 'navigate') {
         event.respondWith((async () => {
             try {
-                const fresh = await fetch(request);
+                const fresh = await fetch(request, { cache: 'no-store' });
                 if (fresh && fresh.ok) {
                     const cache = await caches.open(CACHE);
                     cache.put(SHELL, fresh.clone());
