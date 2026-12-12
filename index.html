@@ -2355,6 +2355,16 @@ async function apiFetch(url, options = {}, retry = true) {
     return response;
 }
 
+function withTimeout(promise, ms, label) {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`${label || 'timeout'} بعد ${Math.round(ms / 1000)} ثانية`)), ms);
+        promise.then(
+            value => { clearTimeout(timer); resolve(value); },
+            error => { clearTimeout(timer); reject(error); }
+        );
+    });
+}
+
 async function driveList() {
     const files = [];
     let pageToken = null;
@@ -2385,7 +2395,7 @@ async function driveUpload(name, blob, existingId) {
 
     // Simple multipart upload keeps everything on one CORS-safe request. The
     // resumable session endpoint is only worth it for large books.
-    if (blob.size <= 4.5 * 1024 * 1024) {
+    if (blob.size <= 20 * 1024 * 1024) {
         const boundary = 'maktabti' + Math.random().toString(36).slice(2);
         const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`;
         const fileHead = `--${boundary}\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`;
@@ -2394,14 +2404,14 @@ async function driveUpload(name, blob, existingId) {
         const url = existingId
             ? `${UPLOAD}/files/${existingId}?uploadType=multipart`
             : `${UPLOAD}/files?uploadType=multipart`;
-        const response = await fetch(url, {
+        const response = await withTimeout(fetch(url, {
             method: existingId ? 'PATCH' : 'POST',
             headers: {
                 Authorization: `Bearer ${token}`,
                 'Content-Type': `multipart/related; boundary=${boundary}`,
             },
             body,
-        });
+        }), 60000, 'رفع الملف');
         if (!response.ok) throw new Error(`drive upload ${response.status}`);
         return response.json();
     }
@@ -2513,10 +2523,9 @@ function setSyncStatus(status, note) {
     const chip = document.getElementById('sync-chip');
     if (chip) {
         chip.dataset.state = status;
-        chip.querySelector('span').textContent = status === 'syncing' ? 'بيحفظ…'
-            : status === 'synced' ? 'متزامن'
-            : status === 'error' ? 'مش متزامن'
-            : 'على الجهاز';
+        chip.dataset.action = status === 'error' ? 'sync-now' : 'account';
+        const label = chip.querySelector('span');
+        if (label) label.textContent = syncLabel();
     }
 }
 
@@ -2527,7 +2536,8 @@ function scheduleSync(delay = 2500) {
 }
 
 async function syncNow({ migrate = false } = {}) {
-    if (!state.account || syncing) return;
+    if (!state.account) return;
+    if (syncing) return;
     if (!navigator.onLine) {
         setSyncStatus('offline');
         return;
@@ -2535,47 +2545,72 @@ async function syncNow({ migrate = false } = {}) {
     syncing = true;
     setSyncStatus('syncing');
     try {
-        const files = await driveList();
+        const files = await withTimeout(driveList(), 20000, 'قراءة الملفات');
         const libraryFile = files.find(file => file.name === LIBRARY_FILE);
         let remote = null;
         if (libraryFile) {
             try {
-                remote = JSON.parse(await (await driveDownload(libraryFile.id)).text());
+                const blob = await withTimeout(driveDownload(libraryFile.id), 20000, 'تنزيل المكتبة');
+                remote = JSON.parse(await blob.text());
             } catch (err) {
+                console.warn('library download:', err);
                 remote = null;
             }
         }
-        let changed = false;
-        if (remote) changed = mergeLibrary(remote);
-        const fileId = libraryFile ? libraryFile.id : null;
 
-        // PDFs: upload anything the cloud is missing, download anything the device is missing
-        const remotePdfs = new Map(files.filter(file => /^book-.*\.pdf$/.test(file.name)).map(file => [file.name, file.id]));
-        for (const book of state.books) {
-            const name = `book-${book.id}.pdf`;
-            const record = await getOne('files', book.id);
-            if (!remotePdfs.has(name) && record && record.blob) {
-                await driveUpload(name, record.blob);
-            }
-        }
-
+        const changed = remote ? mergeLibrary(remote) : false;
         const library = localLibrary();
-        const needsWrite = changed || !remote
-            || JSON.stringify(remote.books || []) !== JSON.stringify(library.books)
-            || JSON.stringify(remote.settings || {}) !== JSON.stringify(library.settings)
-            || JSON.stringify(remote.deleted || {}) !== JSON.stringify(library.deleted);
-        if (needsWrite) await writeLibrary(library, fileId);
+        const sameBooks = remote && JSON.stringify(remote.books || []) === JSON.stringify(library.books);
+        const sameSettings = remote && JSON.stringify(remote.settings || {}) === JSON.stringify(library.settings);
+        const sameDeleted = remote && JSON.stringify(remote.deleted || {}) === JSON.stringify(library.deleted);
+        if (!remote || changed || !sameBooks || !sameSettings || !sameDeleted) {
+            await withTimeout(writeLibrary(library, libraryFile ? libraryFile.id : null), 30000, 'حفظ المكتبة');
+        }
+        if (changed) await persistMerged();
 
-        state.settings.updatedAt = Date.now();
         state.account.lastSync = Date.now();
         await put('meta', state.account);
         setSyncStatus('synced');
         if (migrate) render();
+
+        // Book files travel in the background: they never hold the shelf hostage.
+        uploadPendingPdfs(files).catch(() => {});
     } catch (err) {
         console.warn('sync:', err);
         setSyncStatus('error', String(err.message || err));
     } finally {
         syncing = false;
+    }
+}
+
+let uploading = false;
+
+async function uploadPendingPdfs(knownFiles) {
+    if (uploading || !state.account) return;
+    uploading = true;
+    try {
+        let files = knownFiles || [];
+        const remoteNames = new Set(files.filter(file => /^book-.*\.pdf$/.test(file.name)).map(file => file.name));
+        const pending = [];
+        for (const book of state.books) {
+            if (remoteNames.has(`book-${book.id}.pdf`)) continue;
+            const record = await getOne('files', book.id);
+            if (record && record.blob) pending.push({ book, blob: record.blob });
+        }
+        if (!pending.length) return;
+        let done = 0;
+        for (const item of pending) {
+            try {
+                await driveUpload(`book-${item.book.id}.pdf`, item.blob);
+                done += 1;
+                setSyncStatus('syncing', `برفع الكتب ${done}/${pending.length}`);
+            } catch (err) {
+                console.warn('book upload:', err);
+            }
+        }
+        setSyncStatus('synced');
+    } finally {
+        uploading = false;
     }
 }
 
@@ -2657,11 +2692,23 @@ function loginHTML() {
     </div>`;
 }
 
+function syncLabel() {
+    if (!state.account) return 'على الجهاز';
+    const status = state.syncStatus || 'idle';
+    if (status === 'syncing') return state.syncNote || 'بيحفظ…';
+    if (status === 'error') return 'حاولي تاني';
+    if (status === 'offline') return 'مش متصل';
+    const last = state.account.lastSync;
+    if (!last) return 'متزامن';
+    const minutes = Math.floor((Date.now() - last) / 60000);
+    if (minutes < 5) return 'متزامن';
+    const time = new Date(last).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' });
+    return `آخر مزامنة ${time}`;
+}
+
 function syncChipHTML() {
-    if (!state.account) {
-        return `<button class="sync-chip" id="sync-chip" data-action="account" data-state="offline"><i></i><span>على الجهاز</span></button>`;
-    }
-    return `<button class="sync-chip" id="sync-chip" data-action="account" data-state="${state.syncStatus || 'idle'}"><i></i><span>${state.syncStatus === 'syncing' ? 'بيحفظ…' : state.syncStatus === 'error' ? 'مش متزامن' : state.syncStatus === 'offline' ? 'مش متصل' : 'متزامن'}</span></button>`;
+    const status = state.account ? (state.syncStatus || 'idle') : 'offline';
+    return `<button class="sync-chip" id="sync-chip" data-action="${status === 'error' ? 'sync-now' : 'account'}" data-state="${status}" title="${state.account ? esc(state.account.email) : 'الكتب على الجهاز'}"><i></i><span>${syncLabel()}</span></button>`;
 }
 
 function accountDialogHTML() {
@@ -2706,6 +2753,13 @@ dialog().addEventListener('click', event => {
 window.addEventListener('online', () => {
     if (state.account) syncNow().catch(() => {});
 });
+
+/* keep the sync label honest without a full re-render */
+setInterval(() => {
+    const chip = document.getElementById('sync-chip');
+    const label = chip && chip.querySelector('span');
+    if (label) label.textContent = syncLabel();
+}, 30000);
 
 (async function boot() {
     try {
