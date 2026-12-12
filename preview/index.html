@@ -1026,124 +1026,6 @@ button.chip {
     border: 1px dashed rgba(176, 82, 60, 0.45);
 }
 
-/* ---------------- account + sync ---------------- */
-.topbar-side {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 8px;
-}
-
-.sync-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 10px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: var(--surface);
-    color: var(--ink-2);
-    font-family: inherit;
-    font-size: 11.5px;
-    cursor: pointer;
-}
-
-.sync-chip i {
-    display: block;
-    width: 6px;
-    height: 6px;
-    border-radius: 999px;
-    background: var(--ink-3);
-}
-
-.sync-chip[data-state="synced"] i { background: var(--olive); }
-.sync-chip[data-state="syncing"] i { background: var(--gold); animation: syncPulse 1.1s ease-in-out infinite; }
-.sync-chip[data-state="error"] i { background: var(--accent); }
-
-@keyframes syncPulse {
-    50% { opacity: 0.25; }
-}
-
-.login-page {
-    min-height: 100vh;
-    display: grid;
-    place-items: center;
-    padding: 26px 18px calc(26px + env(safe-area-inset-bottom));
-}
-
-.login-card {
-    width: min(430px, 100%);
-    text-align: center;
-    padding: 34px 24px 24px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-lg);
-    background: var(--surface);
-    box-shadow: var(--shadow-3);
-}
-
-.login-mark {
-    font-family: var(--font-display);
-    font-size: 20px;
-    color: var(--accent-ink);
-    margin-bottom: 16px;
-}
-
-.login-h1 {
-    font-family: var(--font-display);
-    font-size: 26px;
-    line-height: 1.4;
-    margin-bottom: 10px;
-}
-
-.login-text {
-    color: var(--ink-2);
-    font-size: 13.5px;
-    margin-bottom: 24px;
-}
-
-.google-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    width: 100%;
-    padding: 13px 16px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: #fff;
-    color: var(--ink);
-    font-family: inherit;
-    font-size: 14.5px;
-    cursor: pointer;
-    box-shadow: var(--shadow-1);
-}
-
-.google-btn svg { width: 20px; height: 20px; }
-.google-btn.is-busy { opacity: 0.65; }
-
-.login-skip {
-    margin-top: 16px;
-    border: 0;
-    background: none;
-    color: var(--ink-2);
-    font-family: inherit;
-    font-size: 12.5px;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    cursor: pointer;
-}
-
-.login-note { margin-top: 10px; font-size: 11px; color: var(--ink-3); }
-
-.account {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-top: 6px;
-}
-
-.account-email { font-size: 14px; }
-
 /* ---------------- wide screens ---------------- */
 @media (min-width: 600px) {
     .page { padding: 34px 26px 120px; }
@@ -1372,11 +1254,6 @@ const state = {
     filter: 'all',
     query: '',
     folder: null,
-    account: null,
-    guest: false,
-    syncStatus: 'idle',
-    syncNote: '',
-    deleted: {},
     pdfDoc: null,
     reading: null,
     page: 1,
@@ -1387,26 +1264,16 @@ async function loadAll() {
     state.books = (await getAll('books')).sort((a, b) => (b.lastReadAt || b.addedAt || 0) - (a.lastReadAt || a.addedAt || 0));
     const settings = await getOne('meta', 'settings');
     if (settings) state.settings = { ...state.settings, ...settings };
-    const account = await getOne('meta', 'account');
-    if (account && account.email) state.account = account;
-    const guest = await getOne('meta', 'guest');
-    state.guest = !!(guest && guest.value);
-    const deleted = await getOne('meta', 'deleted');
-    state.deleted = (deleted && deleted.value) || {};
 }
 
 async function saveBook(book) {
-    book.updatedAt = Date.now();
     await put('books', book);
     const index = state.books.findIndex(b => b.id === book.id);
     if (index >= 0) state.books[index] = book;
-    scheduleSync();
 }
 
 async function saveSettings() {
-    state.settings.updatedAt = Date.now();
     await put('meta', state.settings);
-    scheduleSync();
 }
 
 function bookById(id) {
@@ -1548,13 +1415,10 @@ function shelfHTML() {
                 <h1 class="brand">مكتبتي</h1>
                 <p class="brand-sub">${books.length ? `${books.length} ${books.length === 1 ? 'كتاب' : 'كتب'} على الرف` : 'رف فاضي، لسه في البداية'}</p>
             </div>
-            <div class="topbar-side">
-                ${syncChipHTML()}
-                <div class="streak" title="أيام قراءة متتالية">
-                    <span class="streak-icon">${ICON.flame}</span>
-                    <span class="streak-num">${streak}</span>
-                    <span class="streak-label">${streak === 1 ? 'يوم' : 'أيام'}</span>
-                </div>
+            <div class="streak" title="أيام قراءة متتالية">
+                <span class="streak-icon">${ICON.flame}</span>
+                <span class="streak-num">${streak}</span>
+                <span class="streak-label">${streak === 1 ? 'يوم' : 'أيام'}</span>
             </div>
         </header>
 
@@ -1710,11 +1574,6 @@ function refreshShelf() {
 
 function render() {
     const app = document.getElementById('app');
-    if (!state.account && !state.guest) {
-        app.innerHTML = loginHTML();
-        document.body.classList.remove('is-book');
-        return;
-    }
     const book = state.openId ? bookById(state.openId) : null;
     if (state.openId && !book) state.openId = null;
     if (state.folder === NO_CATEGORY) {
@@ -1933,23 +1792,9 @@ const reader = () => document.getElementById('reader');
 async function openReader(bookId, page) {
     const book = bookById(bookId);
     if (!book) return;
-    let record = await getOne('files', bookId);
-    if ((!record || !record.blob) && state.account) {
-        try {
-            toast('بجيب الكتاب من حسابك…');
-            const files = await driveList();
-            const match = files.find(file => file.name === `book-${bookId}.pdf`);
-            if (match) {
-                const blob = await driveDownload(match.id);
-                record = { id: bookId, blob };
-                await put('files', record);
-            }
-        } catch (err) {
-            console.warn('download book:', err);
-        }
-    }
+    const record = await getOne('files', bookId);
     if (!record || !record.blob) {
-        toast(state.account ? 'مقدرتش أجيب الملف من السحابة.' : 'ملف الكتاب مش موجود على الجهاز.');
+        toast('ملف الكتاب مش موجود على الجهاز.');
         return;
     }
     state.reading = book;
@@ -2045,16 +1890,6 @@ document.addEventListener('click', async event => {
     const action = target.dataset.action;
     const book = state.openId ? bookById(state.openId) : null;
 
-    if (action === 'signin') return signIn();
-    if (action === 'guest') return continueAsGuest();
-    if (action === 'account') return openDialog(accountDialogHTML());
-    if (action === 'sync-now') {
-        closeDialog();
-        await syncNow();
-        toast(state.syncStatus === 'error' ? 'المزامنة وقفت، جرّبي تاني.' : 'اتزامنت');
-        return;
-    }
-    if (action === 'signout') return signOut();
     if (action === 'add') {
         pending = null;
         openDialog(addDialogHTML());
@@ -2179,10 +2014,7 @@ document.addEventListener('click', async event => {
         await remove('books', book.id);
         await remove('files', book.id);
         state.books = state.books.filter(b => b.id !== book.id);
-        state.deleted = { ...(state.deleted || {}), [book.id]: Date.now() };
-        await put('meta', { key: 'deleted', value: state.deleted });
         state.openId = null;
-        scheduleSync(600);
         render();
         toast('اتحذف من الرف');
         return;
@@ -2260,483 +2092,6 @@ window.addEventListener('resize', () => {
     }, 180);
 });
 
-
-/* ============================================================
-   Google sign-in + Drive sync
-   The library lives on the device first (IndexedDB) and is mirrored to a
-   private app folder in the user's own Google Drive, so several devices see
-   the same shelf. Everything still works with no account and no connection.
-   ============================================================ */
-
-const GOOGLE_CLIENT_ID = '611574400768-fvg3997h1rp4eia28raeqtm7lap7l1v4.apps.googleusercontent.com';
-const GOOGLE_SCOPES = 'openid email https://www.googleapis.com/auth/drive.appdata';
-const GIS_SRC = 'https://accounts.google.com/gsi/client';
-const LIBRARY_FILE = 'library.json';
-const DRIVE = 'https://www.googleapis.com/drive/v3';
-const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
-
-const auth = { token: null, expiresAt: 0, client: null, loading: null };
-
-function loadGis() {
-    if (window.google && window.google.accounts && window.google.accounts.oauth2) return Promise.resolve();
-    if (auth.loading) return auth.loading;
-    auth.loading = new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = GIS_SRC;
-        script.async = true;
-        script.defer = true;
-        script.onload = () => resolve();
-        script.onerror = () => {
-            auth.loading = null;
-            reject(new Error('gis-unavailable'));
-        };
-        document.head.appendChild(script);
-    });
-    return auth.loading;
-}
-
-async function tokenClient() {
-    await loadGis();
-    if (!auth.client) {
-        auth.client = google.accounts.oauth2.initTokenClient({
-            client_id: GOOGLE_CLIENT_ID,
-            scope: GOOGLE_SCOPES,
-            callback: () => {},
-        });
-    }
-    return auth.client;
-}
-
-function requestToken(prompt) {
-    return new Promise(async (resolve, reject) => {
-        let client;
-        try {
-            client = await tokenClient();
-        } catch (err) {
-            reject(err);
-            return;
-        }
-        client.callback = response => {
-            if (!response || response.error) {
-                reject(new Error((response && response.error) || 'auth-failed'));
-                return;
-            }
-            auth.token = response.access_token;
-            auth.expiresAt = Date.now() + (Number(response.expires_in || 3600) - 60) * 1000;
-            resolve(response.access_token);
-        };
-        client.error_callback = error => reject(new Error((error && error.type) || 'auth-cancelled'));
-        try {
-            client.requestAccessToken({ prompt });
-        } catch (err) {
-            reject(err);
-        }
-    });
-}
-
-async function accessToken(interactive) {
-    if (auth.token && Date.now() < auth.expiresAt) return auth.token;
-    if (!navigator.onLine) throw new Error('offline');
-    return requestToken(interactive ? 'select_account' : '');
-}
-
-async function apiFetch(url, options = {}, retry = true) {
-    const token = await accessToken(false);
-    const headers = { ...(options.headers || {}), Authorization: `Bearer ${token}` };
-    const response = await fetch(url, { ...options, headers });
-    if (response.status === 401 && retry) {
-        auth.token = null;
-        return apiFetch(url, options, false);
-    }
-    if (!response.ok) {
-        const text = await response.text().catch(() => '');
-        throw new Error(`drive ${response.status}: ${text.slice(0, 160)}`);
-    }
-    return response;
-}
-
-function withTimeout(promise, ms, label) {
-    return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`${label || 'timeout'} بعد ${Math.round(ms / 1000)} ثانية`)), ms);
-        promise.then(
-            value => { clearTimeout(timer); resolve(value); },
-            error => { clearTimeout(timer); reject(error); }
-        );
-    });
-}
-
-async function driveList() {
-    const files = [];
-    let pageToken = null;
-    do {
-        const params = new URLSearchParams({
-            spaces: 'appDataFolder',
-            fields: 'nextPageToken, files(id, name, modifiedTime, size)',
-            pageSize: '1000',
-        });
-        if (pageToken) params.set('pageToken', pageToken);
-        const response = await apiFetch(`${DRIVE}/files?${params}`);
-        const data = await response.json();
-        files.push(...(data.files || []));
-        pageToken = data.nextPageToken || null;
-    } while (pageToken);
-    return files;
-}
-
-async function driveDownload(id) {
-    const response = await apiFetch(`${DRIVE}/files/${id}?alt=media`);
-    return response.blob();
-}
-
-async function driveUpload(name, blob, existingId) {
-    const token = await accessToken(false);
-    const metadata = { name };
-    if (!existingId) metadata.parents = ['appDataFolder'];
-
-    // Simple multipart upload keeps everything on one CORS-safe request. The
-    // resumable session endpoint is only worth it for large books.
-    if (blob.size <= 20 * 1024 * 1024) {
-        const boundary = 'maktabti' + Math.random().toString(36).slice(2);
-        const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`;
-        const fileHead = `--${boundary}\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`;
-        const tail = `\r\n--${boundary}--`;
-        const body = new Blob([head, fileHead, blob, tail]);
-        const url = existingId
-            ? `${UPLOAD}/files/${existingId}?uploadType=multipart`
-            : `${UPLOAD}/files?uploadType=multipart`;
-        const response = await withTimeout(fetch(url, {
-            method: existingId ? 'PATCH' : 'POST',
-            headers: {
-                Authorization: `Bearer ${token}`,
-                'Content-Type': `multipart/related; boundary=${boundary}`,
-            },
-            body,
-        }), 60000, 'رفع الملف');
-        if (!response.ok) throw new Error(`drive upload ${response.status}`);
-        return response.json();
-    }
-
-    const startUrl = existingId
-        ? `${UPLOAD}/files/${existingId}?uploadType=resumable`
-        : `${UPLOAD}/files?uploadType=resumable`;
-    const started = await apiFetch(startUrl, {
-        method: existingId ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-        body: JSON.stringify(metadata),
-    });
-    const location = started.headers.get('Location');
-    if (!location) throw new Error('drive: no upload url');
-    const put = await fetch(location, {
-        method: 'PUT',
-        headers: { 'Content-Type': blob.type || 'application/octet-stream' },
-        body: blob,
-    });
-    if (!put.ok) throw new Error(`drive upload ${put.status}`);
-    return put.json();
-}
-
-async function driveDelete(id) {
-    await apiFetch(`${DRIVE}/files/${id}`, { method: 'DELETE' });
-}
-
-/* ---------------- library file ---------------- */
-function bookStamp(book) {
-    return Number(book.updatedAt || book.lastReadAt || book.addedAt || 0);
-}
-
-function localLibrary() {
-    return {
-        schema: 1,
-        updatedAt: Date.now(),
-        settings: { goal: state.settings.goal || 2, readDays: state.settings.readDays || [], updatedAt: Number(state.settings.updatedAt || 0) },
-        deleted: state.deleted || {},
-        books: state.books.map(book => ({ ...book, updatedAt: bookStamp(book) })),
-    };
-}
-
-async function writeLibrary(remote, fileId) {
-    const blob = new Blob([JSON.stringify(remote)], { type: 'application/json' });
-    const result = await driveUpload(LIBRARY_FILE, blob, fileId);
-    return result.id || fileId;
-}
-
-function mergeLibrary(remote) {
-    const remoteBooks = Array.isArray(remote.books) ? remote.books : [];
-    const deleted = { ...(state.deleted || {}), ...(remote.deleted || {}) };
-    const byId = new Map(state.books.map(book => [book.id, book]));
-    let changed = false;
-
-    for (const incoming of remoteBooks) {
-        const existing = byId.get(incoming.id);
-        if (!existing) {
-            if (deleted[incoming.id]) continue;
-            byId.set(incoming.id, incoming);
-            changed = true;
-            continue;
-        }
-        if (bookStamp(incoming) > bookStamp(existing)) {
-            byId.set(incoming.id, { ...existing, ...incoming });
-            changed = true;
-        }
-    }
-
-    const merged = [];
-    for (const [id, book] of byId) {
-        if (deleted[id] && deleted[id] >= bookStamp(book)) {
-            changed = true;
-            continue;
-        }
-        merged.push(book);
-    }
-
-    const localDays = new Set(state.settings.readDays || []);
-    const remoteDays = Array.isArray(remote.settings && remote.settings.readDays) ? remote.settings.readDays : [];
-    const before = localDays.size;
-    remoteDays.forEach(day => localDays.add(day));
-    if (localDays.size !== before) changed = true;
-    if (remote.settings && Number(remote.settings.updatedAt || 0) > Number(state.settings.updatedAt || 0) && remote.settings.goal) {
-        state.settings.goal = remote.settings.goal;
-        changed = true;
-    }
-
-    state.deleted = deleted;
-    state.settings.readDays = [...localDays].sort();
-    state.books = merged.sort((a, b) => (b.lastReadAt || b.addedAt || 0) - (a.lastReadAt || a.addedAt || 0));
-    return changed;
-}
-
-async function persistMerged() {
-    for (const book of state.books) await put('books', book);
-    for (const id of Object.keys(state.deleted || {})) {
-        if (!state.books.some(book => book.id === id)) await remove('books', id);
-    }
-    await saveSettings();
-}
-
-/* ---------------- sync ---------------- */
-let syncTimer = null;
-let syncing = false;
-
-function setSyncStatus(status, note) {
-    state.syncStatus = status;
-    state.syncNote = note || '';
-    const chip = document.getElementById('sync-chip');
-    if (chip) {
-        chip.dataset.state = status;
-        chip.dataset.action = status === 'error' ? 'sync-now' : 'account';
-        const label = chip.querySelector('span');
-        if (label) label.textContent = syncLabel();
-    }
-}
-
-function scheduleSync(delay = 2500) {
-    if (!state.account) return;
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => { syncNow().catch(() => {}); }, delay);
-}
-
-async function syncNow({ migrate = false } = {}) {
-    if (!state.account) return;
-    if (syncing) return;
-    if (!navigator.onLine) {
-        setSyncStatus('offline');
-        return;
-    }
-    syncing = true;
-    setSyncStatus('syncing');
-    try {
-        const files = await withTimeout(driveList(), 20000, 'قراءة الملفات');
-        const libraryFile = files.find(file => file.name === LIBRARY_FILE);
-        let remote = null;
-        if (libraryFile) {
-            try {
-                const blob = await withTimeout(driveDownload(libraryFile.id), 20000, 'تنزيل المكتبة');
-                remote = JSON.parse(await blob.text());
-            } catch (err) {
-                console.warn('library download:', err);
-                remote = null;
-            }
-        }
-
-        const changed = remote ? mergeLibrary(remote) : false;
-        const library = localLibrary();
-        const sameBooks = remote && JSON.stringify(remote.books || []) === JSON.stringify(library.books);
-        const sameSettings = remote && JSON.stringify(remote.settings || {}) === JSON.stringify(library.settings);
-        const sameDeleted = remote && JSON.stringify(remote.deleted || {}) === JSON.stringify(library.deleted);
-        if (!remote || changed || !sameBooks || !sameSettings || !sameDeleted) {
-            await withTimeout(writeLibrary(library, libraryFile ? libraryFile.id : null), 30000, 'حفظ المكتبة');
-        }
-        if (changed) await persistMerged();
-
-        state.account.lastSync = Date.now();
-        await put('meta', state.account);
-        setSyncStatus('synced');
-        if (migrate) render();
-
-        // Book files travel in the background: they never hold the shelf hostage.
-        uploadPendingPdfs(files).catch(() => {});
-    } catch (err) {
-        console.warn('sync:', err);
-        setSyncStatus('error', String(err.message || err));
-    } finally {
-        syncing = false;
-    }
-}
-
-let uploading = false;
-
-async function uploadPendingPdfs(knownFiles) {
-    if (uploading || !state.account) return;
-    uploading = true;
-    try {
-        let files = knownFiles || [];
-        const remoteNames = new Set(files.filter(file => /^book-.*\.pdf$/.test(file.name)).map(file => file.name));
-        const pending = [];
-        for (const book of state.books) {
-            if (remoteNames.has(`book-${book.id}.pdf`)) continue;
-            const record = await getOne('files', book.id);
-            if (record && record.blob) pending.push({ book, blob: record.blob });
-        }
-        if (!pending.length) return;
-        let done = 0;
-        for (const item of pending) {
-            try {
-                await driveUpload(`book-${item.book.id}.pdf`, item.blob);
-                done += 1;
-                state.uploadProgress = `${done}/${pending.length}`;
-                refreshAccountDialog();
-            } catch (err) {
-                console.warn('book upload:', err);
-            }
-        }
-        state.uploadProgress = '';
-        refreshAccountDialog();
-    } finally {
-        uploading = false;
-    }
-}
-
-/* ---------------- account ---------------- */
-async function fetchProfile() {
-    const token = await accessToken(true);
-    const response = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-        headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!response.ok) throw new Error('profile');
-    return response.json();
-}
-
-async function signIn() {
-    const button = document.getElementById('signin-button');
-    if (button) {
-        button.disabled = true;
-        button.classList.add('is-busy');
-    }
-    try {
-        await accessToken(true);
-        const profile = await fetchProfile();
-        const account = { key: 'account', email: profile.email || '', name: profile.name || '', picture: profile.picture || '', lastSync: 0 };
-        state.account = account;
-        state.guest = false;
-        await put('meta', account);
-        await put('meta', { key: 'guest', value: false });
-        render();
-        toast('اتصلت بمكتبتك على السحابة');
-        await syncNow({ migrate: true });
-    } catch (err) {
-        console.warn('sign in:', err);
-        toast(err.message === 'offline' ? 'محتاجة نت عشان تسجلي الدخول.' : 'مقدرتش أسجل الدخول. جرّبي تاني.');
-        if (button) {
-            button.disabled = false;
-            button.classList.remove('is-busy');
-        }
-    }
-}
-
-async function signOut() {
-    try {
-        if (auth.token && window.google && window.google.accounts && window.google.accounts.oauth2) {
-            google.accounts.oauth2.revoke(auth.token, () => {});
-        }
-    } catch (err) { /* ignore */ }
-    auth.token = null;
-    auth.expiresAt = 0;
-    state.account = null;
-    state.guest = true;
-    await remove('meta', 'account');
-    await put('meta', { key: 'guest', value: true });
-    closeDialog();
-    render();
-    toast('اتفصلت. كتبك لسه على الجهاز.');
-}
-
-async function continueAsGuest() {
-    state.guest = true;
-    await put('meta', { key: 'guest', value: true });
-    render();
-}
-
-/* ---------------- account UI ---------------- */
-function loginHTML() {
-    return `
-    <div class="page login-page">
-        <div class="login-card">
-            <p class="login-mark">مكتبتي</p>
-            <h1 class="login-h1">مكتبتك معاك على أي جهاز</h1>
-            <p class="login-text">سجّلي الدخول بحساب جوجل، وهتلاقي كتبك وتقدمك والاقتباسات على الموبايل واللابتوب. الكتب بتتحفظ في حسابك عندك، والتطبيق نفسه مجاني.</p>
-            <button class="google-btn" id="signin-button" data-action="signin">
-                <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.4 5.4 2.5 13.2l7.8 6c1.9-5.6 7.1-9.7 13.7-9.7Z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-2.8-.4-4.1H24v7.8h12.5c-.3 2.1-1.6 5.2-4.7 7.3l7.6 5.9c4.5-4.1 6.7-10.2 6.7-16.9Z"/><path fill="#FBBC05" d="M10.3 28.8A14.5 14.5 0 0 1 9.5 24c0-1.7.3-3.3.8-4.8l-7.8-6A24 24 0 0 0 0 24c0 3.9.9 7.5 2.5 10.8l7.8-6Z"/><path fill="#34A853" d="M24 48c6.5 0 12-2.1 16-5.9l-7.6-5.9c-2 1.4-4.7 2.4-8.4 2.4-6.6 0-11.8-4.1-13.7-9.8l-7.8 6C6.4 42.6 14.6 48 24 48Z"/></svg>
-                <span>الدخول بحساب جوجل</span>
-            </button>
-            <button class="login-skip" data-action="guest">استخدام من غير حساب</button>
-            <p class="login-note">من غير حساب، الكتب بتفضل على الجهاز ده بس.</p>
-        </div>
-    </div>`;
-}
-
-function syncLabel() {
-    if (!state.account) return 'على الجهاز';
-    const status = state.syncStatus || 'idle';
-    if (status === 'syncing') return state.syncNote || 'بيحفظ…';
-    if (status === 'error') return 'حاولي تاني';
-    if (status === 'offline') return 'مش متصل';
-    const last = state.account.lastSync;
-    if (!last) return 'متزامن';
-    const minutes = Math.floor((Date.now() - last) / 60000);
-    if (minutes < 5) return 'متزامن';
-    const time = new Date(last).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' });
-    return `آخر مزامنة ${time}`;
-}
-
-function syncChipHTML() {
-    const status = state.account ? (state.syncStatus || 'idle') : 'offline';
-    return `<button class="sync-chip" id="sync-chip" data-action="${status === 'error' ? 'sync-now' : 'account'}" data-state="${status}" title="${state.account ? esc(state.account.email) : 'الكتب على الجهاز'}"><i></i><span>${syncLabel()}</span></button>`;
-}
-
-function refreshAccountDialog() {
-    const d = dialog();
-    if (d && d.open && d.querySelector('.account')) d.querySelector('.dialog-card').innerHTML = accountDialogHTML();
-}
-
-function accountDialogHTML() {
-    const account = state.account;
-    return `
-    <div class="dialog-head">
-        <h2>حسابك</h2>
-        <button class="icon-btn" data-action="close-dialog" aria-label="إغلاق">${ICON.close}</button>
-    </div>
-    <div class="account">
-        ${account ? `
-            <p class="account-email">${esc(account.email)}</p>
-            <p class="muted small">${account.lastSync ? `آخر مزامنة: ${new Date(account.lastSync).toLocaleString('ar-EG')}` : 'لسه ما اتزامنتش'}</p>
-            ${state.uploadProgress ? `<p class="muted small">برفع ملفات الكتب في الخلفية: ${esc(state.uploadProgress)}</p>` : ''}
-            <button class="btn btn--primary btn--wide" data-action="sync-now">زامني دلوقتي</button>
-            <button class="btn btn--ghost btn--wide" data-action="signout">تسجيل الخروج</button>` : `
-            <p class="muted">انت مش مسجل دخول. الكتب على الجهاز ده بس.</p>
-            <button class="btn btn--primary btn--wide" data-action="signin">الدخول بحساب جوجل</button>`}
-    </div>`;
-}
-
 /* ---------------- offline ---------------- */
 /* The service worker keeps the app on the device, so after the first online
    visit the app opens and reads saved books with no connection. */
@@ -2758,17 +2113,6 @@ dialog().addEventListener('click', event => {
     if (event.target === dialog()) closeDialog();
 });
 
-window.addEventListener('online', () => {
-    if (state.account) syncNow().catch(() => {});
-});
-
-/* keep the sync label honest without a full re-render */
-setInterval(() => {
-    const chip = document.getElementById('sync-chip');
-    const label = chip && chip.querySelector('span');
-    if (label) label.textContent = syncLabel();
-}, 30000);
-
 (async function boot() {
     try {
         await loadAll();
@@ -2777,11 +2121,678 @@ setInterval(() => {
         toast('مشكلة في فتح بيانات المكتبة.');
     }
     render();
-    if (state.account) {
-        setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
-        syncNow().catch(() => {});
-    }
 })();
+</script>
+<style id="chat-styles">
+/* ============================================================
+   مساعد مكتبتك — chat panel
+   ============================================================ */
+
+.chat-launch {
+    position: fixed;
+    inset-inline-end: 18px;
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 13px 18px 13px 16px;
+    border-radius: 999px;
+    border: 1px solid rgba(109, 125, 80, 0.28);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 14px;
+    cursor: pointer;
+    box-shadow: 0 16px 28px -18px rgba(43, 35, 32, 0.6);
+    z-index: 21;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+.chat-launch:hover { transform: translateY(-2px); box-shadow: 0 20px 32px -18px rgba(43, 35, 32, 0.65); }
+.chat-launch:active { transform: translateY(0); }
+.chat-launch svg { width: 19px; height: 19px; color: var(--olive); flex: none; }
+.chat-launch .chat-launch-label { white-space: nowrap; }
+
+body:has(#reader:not([hidden])) .chat-launch,
+body.is-book .chat-launch { display: none; }
+
+.chat-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0;
+    background: rgba(43, 35, 32, 0.34);
+    backdrop-filter: blur(3px);
+    animation: chat-fade 0.18s ease both;
+}
+@keyframes chat-fade { from { opacity: 0; } to { opacity: 1; } }
+
+.chat-panel {
+    width: 100%;
+    max-width: 470px;
+    height: min(88vh, 780px);
+    display: flex;
+    flex-direction: column;
+    background: var(--paper-2);
+    border-radius: 26px 26px 0 0;
+    box-shadow: 0 -20px 50px -24px rgba(43, 35, 32, 0.55);
+    overflow: hidden;
+    animation: chat-rise 0.26s cubic-bezier(0.22, 0.8, 0.3, 1) both;
+}
+@keyframes chat-rise { from { transform: translateY(26px); opacity: 0.6; } to { transform: translateY(0); opacity: 1; } }
+
+@media (min-width: 720px) {
+    .chat-backdrop { align-items: center; padding: 24px; }
+    .chat-panel {
+        height: min(84vh, 760px);
+        border-radius: 26px;
+        border: 1px solid var(--line);
+        box-shadow: var(--shadow-3);
+    }
+    @keyframes chat-rise { from { transform: translateY(14px) scale(0.985); opacity: 0; } to { transform: none; opacity: 1; } }
+}
+
+.chat-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 18px 14px;
+    border-bottom: 1px solid var(--line-soft);
+    background: linear-gradient(180deg, #fdf9f3, var(--paper-2));
+}
+.chat-mark {
+    width: 40px;
+    height: 40px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: 13px;
+    background: var(--olive-soft);
+    color: var(--olive);
+}
+.chat-mark svg { width: 21px; height: 21px; }
+.chat-head-text { flex: 1; min-width: 0; }
+.chat-title {
+    font-family: var(--font-display);
+    font-size: 19px;
+    line-height: 1.35;
+    color: var(--ink);
+}
+.chat-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    color: var(--ink-3);
+    line-height: 1.5;
+}
+.chat-status i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--gold);
+    display: inline-block;
+}
+.chat-status[data-state="on"] i { background: var(--olive); }
+.chat-close {
+    border: 0;
+    background: none;
+    color: var(--ink-3);
+    padding: 6px;
+    border-radius: 10px;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+}
+.chat-close:hover { background: var(--line-soft); color: var(--ink); }
+.chat-close svg { width: 18px; height: 18px; }
+
+.chat-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 16px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overscroll-behavior: contain;
+}
+
+.chat-msg {
+    display: flex;
+    max-width: 100%;
+    animation: chat-in 0.2s ease both;
+}
+@keyframes chat-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.chat-msg--bot { justify-content: flex-start; }
+.chat-msg--user { justify-content: flex-end; }
+
+.chat-bubble {
+    max-width: 84%;
+    padding: 11px 14px;
+    border-radius: 18px;
+    font-size: 14.5px;
+    line-height: 1.75;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.chat-msg--bot .chat-bubble {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-start-start-radius: 7px;
+    box-shadow: var(--shadow-1);
+    color: var(--ink);
+}
+.chat-msg--user .chat-bubble {
+    background: var(--accent);
+    color: #fff;
+    border-start-end-radius: 7px;
+    box-shadow: 0 10px 20px -14px rgba(140, 61, 44, 0.9);
+}
+.chat-bubble b { font-weight: 600; }
+.chat-bubble .chat-hint { color: var(--ink-3); font-size: 12.5px; }
+
+.chat-typing { display: inline-flex; gap: 4px; padding: 4px 2px; }
+.chat-typing i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ink-3);
+    animation: chat-dot 1.05s infinite ease-in-out;
+}
+.chat-typing i:nth-child(2) { animation-delay: 0.15s; }
+.chat-typing i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes chat-dot { 0%, 60%, 100% { opacity: 0.35; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
+
+.chat-chips {
+    display: flex;
+    gap: 8px;
+    padding: 6px 16px 10px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.chat-chips::-webkit-scrollbar { display: none; }
+.chat-chip {
+    flex: none;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink-2);
+    font-size: 12.5px;
+    padding: 7px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.chat-chip:hover { border-color: var(--olive); color: var(--olive); }
+
+.chat-compose {
+    display: flex;
+    align-items: flex-end;
+    gap: 9px;
+    padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line-soft);
+    background: var(--paper-2);
+}
+.chat-input {
+    flex: 1;
+    resize: none;
+    max-height: 120px;
+    padding: 11px 14px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--surface);
+    font-family: inherit;
+    font-size: 14.5px;
+    line-height: 1.6;
+    color: var(--ink);
+    outline: none;
+}
+.chat-input:focus { border-color: var(--olive); box-shadow: 0 0 0 3px rgba(109, 125, 80, 0.12); }
+.chat-send {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    box-shadow: 0 12px 22px -14px rgba(140, 61, 44, 0.9);
+}
+.chat-send:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
+.chat-send svg { width: 19px; height: 19px; }
+
+body:has(.login-page) .chat-launch { display: none; }
+
+</style>
+<script id="chat-app">
+/* ============================================================
+   مساعد مكتبتك — chat inside the app
+   Reads the shelf from IndexedDB (read-only) and answers about it.
+   Never edits, deletes or saves a book: only the user does that.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    /* ---- the one key to fill in when Gemini access is ready ---- */
+    const GEMINI_API_KEY = '';
+    const MODEL = 'gemini-2.5-flash';
+
+    const STORE_KEY = 'maktabti-chat-v1';
+    const DB_NAME = 'maktabti';
+    const MAX_STORED = 60;
+    const MAX_TURNS = 8;
+
+    const SUGGESTIONS = [
+        'بقرأ إيه دلوقتي؟',
+        'اقترحيلي كتاب من رفي',
+        'كام كتاب خلصت الشهر ده؟',
+        'لخّصيلي تقدّمي',
+        'إيه الجمل اللي حفظتها؟',
+    ];
+
+    const ICONS = {
+        spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.7 4.6 4.8 1.7-4.8 1.7L12 16.1l-1.7-4.6L5.5 9.8l4.8-1.7L12 3.5Z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></svg>',
+        chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12c0 3.9-3.8 7-8.5 7-1 0-2-.14-2.9-.4L4 20.5l1.2-3.5C3.8 15.6 3 13.9 3 12c0-3.9 3.8-7 8.5-7s9 3.1 9 7Z"/></svg>',
+        close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+        send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H5"/><path d="m11 6-6 6 6 6"/></svg>',
+    };
+
+    /* ---------------- shelf (read only) ---------------- */
+    function openDb() {
+        return new Promise((resolve, reject) => {
+            const req = indexedDB.open(DB_NAME, 1);
+            req.onupgradeneeded = () => {
+                const d = req.result;
+                if (!d.objectStoreNames.contains('books')) d.createObjectStore('books', { keyPath: 'id' });
+                if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'id' });
+                if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'key' });
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function readShelf() {
+        const d = await openDb();
+        try {
+            const books = await new Promise(resolve => {
+                if (!d.objectStoreNames.contains('books')) return resolve([]);
+                const rq = d.transaction('books', 'readonly').objectStore('books').getAll();
+                rq.onsuccess = () => resolve(rq.result || []);
+                rq.onerror = () => resolve([]);
+            });
+            const settings = await new Promise(resolve => {
+                if (!d.objectStoreNames.contains('meta')) return resolve(null);
+                const rq = d.transaction('meta', 'readonly').objectStore('meta').get('settings');
+                rq.onsuccess = () => resolve(rq.result || null);
+                rq.onerror = () => resolve(null);
+            });
+            return { books, settings };
+        } finally {
+            try { d.close(); } catch (err) { /* ignore */ }
+        }
+    }
+
+    const pctOf = book => (book.pages ? Math.min(100, Math.round(((book.current || 0) / book.pages) * 100)) : 0);
+    const statusLabel = book => (book.status === 'finished' ? 'خلصته' : book.status === 'want' ? 'هقراه' : 'بقرأه');
+    const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+
+    function monthKey(d = new Date()) {
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    }
+    const finishedInMonth = books => books.filter(b => b.status === 'finished' && (b.finishedAt || '').slice(0, 7) === monthKey());
+
+    function shelfContext({ books, settings }) {
+        if (!books.length) return 'الرف فاضي دلوقتي: مفيش ولا كتاب محفوظ في التطبيق.';
+        const reading = books.filter(b => b.status === 'reading');
+        const finished = books.filter(b => b.status === 'finished');
+        const want = books.filter(b => b.status === 'want');
+        const quotes = books.flatMap(b => (b.quotes || []).map(q => ({ text: q.text, page: q.page, book: b.title })));
+        const goal = (settings && settings.goal) || 2;
+        const thisMonth = finishedInMonth(books);
+        const cats = {};
+        books.forEach(b => {
+            const name = (b.category || '').trim() || 'من غير تصنيف';
+            cats[name] = (cats[name] || 0) + 1;
+        });
+        const list = books.map(b => {
+            const bits = [`«${b.title}»`];
+            if (b.author) bits.push(`لـ ${b.author}`);
+            if (b.category) bits.push(`تصنيف ${b.category}`);
+            bits.push(statusLabel(b));
+            if (b.status !== 'want' && b.pages) bits.push(`صفحة ${b.current || 0} من ${b.pages} (${pctOf(b)}%)`);
+            const q = (b.quotes || []).length;
+            if (q) bits.push(`${q} جملة محفوظة`);
+            return '- ' + bits.join(' · ');
+        }).join('\n');
+        const quoteLines = quotes.slice(0, 10).map(q => `- «${q.text}»${q.page ? ` (صفحة ${q.page})` : ''} من «${q.book}»`).join('\n');
+        return [
+            `عدد الكتب على الرف: ${books.length} (بقرأه ${reading.length}، خلصته ${finished.length}، هقراه ${want.length}).`,
+            `هدف الشهر: ${goal} كتب، خلصت ${thisMonth.length} كتب في ${MONTHS[new Date().getMonth()]}.`,
+            `التصنيفات: ${Object.entries(cats).map(([name, n]) => `${name} (${n})`).join('، ')}.`,
+            'الكتب:',
+            list,
+            quoteLines ? `جمل محفوظة:\n${quoteLines}` : 'مفيش جمل محفوظة لسه.',
+        ].join('\n');
+    }
+
+    /* ---------------- local answers (no key needed) ---------------- */
+    function normalize(text) {
+        return String(text || '')
+            .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+            .replace(/[أإآٱ]/g, 'ا')
+            .replace(/ى/g, 'ي')
+            .replace(/ة/g, 'ه')
+            .replace(/[؟?!.،,]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase();
+    }
+
+    const joinNames = names => (names.length === 1 ? names[0] : names.slice(0, -1).join('، ') + ' و' + names[names.length - 1]);
+    /* مصري: كتاب واحد / كتابين / ٣ كتب / ١١ كتاب */
+    function count(n, one, two, few) {
+        if (n === 1) return one;
+        if (n === 2) return two;
+        if (n >= 3 && n <= 10) return `${n} ${few}`;
+        return `${n} ${one.replace(/ (واحد|واحدة)$/, '')}`;
+    }
+
+    function localAnswer(question, shelf) {
+        const { books, settings } = shelf;
+        const q = normalize(question);
+        const has = (...words) => words.some(w => q.includes(normalize(w)));
+        const reading = books.filter(b => b.status === 'reading');
+        const finished = books.filter(b => b.status === 'finished');
+        const want = books.filter(b => b.status === 'want');
+        const quotes = books.flatMap(b => (b.quotes || []).map(x => ({ ...x, book: b.title })));
+
+        if (!books.length) {
+            return 'رفّك لسه فاضي على الجهاز ده. ضيفي أول كتاب من زر «أضيفي كتاب»، وبعد كده اسأليني عنه وعن تقدّمك فيه.';
+        }
+
+        if (has('بقرا', 'بقرأ', 'دلوقتي', 'شغال عليها', 'مفتوح')) {
+            if (!reading.length) return `مفيش كتاب مفتوح دلوقتي. عندك ${want.length} كتاب في قائمة «هقراه» — تحبي نبدأ بواحد منهم؟`;
+            return 'بتقرأي دلوقتي:\n' + reading.map(b => `«${b.title}»${b.author ? ` لـ ${b.author}` : ''} — صفحة ${b.current || 0} من ${b.pages || '؟'} (${pctOf(b)}%)`).join('\n');
+        }
+
+        if (has('خلصت', 'انجزت', 'خلصه', 'الشهر ده', 'هذا الشهر')) {
+            const thisMonth = finishedInMonth(books);
+            const goal = (settings && settings.goal) || 2;
+            const line = thisMonth.length
+                ? `خلصتي ${count(thisMonth.length, 'كتاب واحد', 'كتابين', 'كتب')} في ${MONTHS[new Date().getMonth()]}: ${joinNames(thisMonth.map(b => `«${b.title}»`))}.`
+                : `لسه مخلصتيش كتاب في ${MONTHS[new Date().getMonth()]}، وهدفك ${goal}.`;
+            const rest = goal - thisMonth.length;
+            const left = rest > 0 ? `\nفاضل ${count(rest, 'كتاب واحد', 'كتابين', 'كتب')} على هدف الشهر.` : '\nوصلتي لهدف الشهر، تحبي ترفعيه؟';
+            return line + left + `\nالإجمالي: خلصتي ${finished.length} من ${books.length} كتب.`;
+        }
+
+        if (has('اقترح', 'رشح', 'اقرا ايه', 'أقرأ إيه', 'اقرا ايه', 'كتاب جديد', 'تنصحيني')) {
+            const pool = want.length ? want : books.filter(b => b.status === 'reading' && pctOf(b) < 40);
+            if (!pool.length) return `كل كتبك (${books.length}) يا إما خلصتيها يا إما مفتوحة. لو عايزة، ضيفي كتاب جديد وأنا أساعدك تختاري.`;
+            const pick = pool[Math.floor(Math.random() * pool.length)];
+            const others = pool.filter(b => b.id !== pick.id).slice(0, 2).map(b => `«${b.title}»`);
+            return `أقترح «${pick.title}»${pick.author ? ` لـ ${pick.author}` : ''}${pick.category ? ` (${pick.category})` : ''}.`
+                + (others.length ? `\nولو مش على مزاجك: ${joinNames(others)}.` : '')
+                + '\nقوليلي وأنا أفتحلك صفحة الكتاب.';
+        }
+
+        if (has('جمله', 'جمل', 'اقتباس', 'اقتباسات', 'حفظت')) {
+            if (!quotes.length) return 'لسه مفيش جمل محفوظة. وأنتي بتقرأي، اضغطي «أضيفي جملة» وأنا أفكّرك بيها بعدين.';
+            const last = quotes.slice(-3).reverse();
+            const qtext = quotes.length === 2 ? 'جملتين محفوظين' : `${count(quotes.length, 'جملة واحدة', 'جملتين', 'جمل')} محفوظة`;
+            return `عندك ${qtext}. آخرهم:\n` + last.map(x => `«${x.text}» — من «${x.book}»${x.page ? ` صفحة ${x.page}` : ''}`).join('\n');
+        }
+
+        if (has('تصنيف', 'تصنيفات', 'فئات', 'اقسام')) {
+            const cats = {};
+            books.forEach(b => { const name = (b.category || '').trim() || 'من غير تصنيف'; cats[name] = (cats[name] || 0) + 1; });
+            return 'تصنيفاتك:\n' + Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([name, n]) => `${name}: ${n}`).join('\n');
+        }
+
+        if (has('تقدم', 'تقد', 'ملخص', 'حاله', 'وضعي', 'احصائ')) {
+            const goal = (settings && settings.goal) || 2;
+            const thisMonth = finishedInMonth(books);
+            const avg = reading.length ? Math.round(reading.reduce((sum, b) => sum + pctOf(b), 0) / reading.length) : 0;
+            return `ملخص مكتبتك:\n${count(books.length, 'كتاب واحد', 'كتابين', 'كتب')} على الرف (بقرأه ${reading.length}، خلصته ${finished.length}، هقراه ${want.length}).\n`
+                + `متوسط تقدّمك في اللي بتقرأيه: ${avg}%.\n`
+                + `الشهر ده: ${thisMonth.length} من ${goal}.\n`
+                + `جمل محفوظة: ${quotes.length}.`;
+        }
+
+        if (has('كام كتاب', 'عدد الكتب', 'عندي كام', 'كام واحد')) {
+            return `عندك ${count(books.length, 'كتاب واحد', 'كتابين', 'كتب')} على الرف: بقرأه ${reading.length}، خلصته ${finished.length}، هقراه ${want.length}.`;
+        }
+
+        return null;
+    }
+
+    const NEEDS_KEY = 'المساعد الذكي محتاج تفعيل لسه — المفتاح بيتظبط حالًا.\n'
+        + 'في الوقت ده أقدر أجاوبك من مكتبتك على طول: «بقرأ إيه دلوقتي؟»، «كام كتاب خلصت الشهر ده؟»، «اقترحيلي كتاب»، «إيه الجمل اللي حفظتها؟»، «لخّصيلي تقدّمي».';
+
+    /* ---------------- model ---------------- */
+    function systemPrompt(context) {
+        return [
+            'انت «مساعد مكتبتك»، مساعد جوه تطبيق مكتبة شخصية عربي اسمه «مكتبتي» لصاحبته منة.',
+            'بتتكلم مصري بسيط، دافي، ومختصر. جمل قصيرة. من غير مقدمات طويلة ولا مبالغة.',
+            'كل اللي تعرفه عن مكتبتها موجود تحت في «بيانات الرف»، وممنوع تخترعي كتب أو أرقام مش موجودة فيه.',
+            'لو السؤال عن حاجة مش في البيانات، قولي إنك مش شايفها في الرف بدل ما تخمني.',
+            'تقدر تقترحي كتب من اللي على رفها، وتشجعيها وتعلّقي على تقدّمها، وتفتكري جملها المحفوظة.',
+            'ممنوع تعدلي أو تضيفي أو تمسحي أي كتاب أو جملة — الحفظ والحذف بيحصل بإيد منة بس.',
+            'متكتبيش كود ولا روابط، ومتطلبيش منها كلمة سر أو أي بيانات شخصية.',
+            '',
+            'بيانات الرف:',
+            context,
+        ].join('\n');
+    }
+
+    async function askModel(history, question, context) {
+        const contents = history
+            .filter(m => m.role === 'user' || m.role === 'bot')
+            .slice(-MAX_TURNS * 2)
+            .map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.text }] }));
+        contents.push({ role: 'user', parts: [{ text: question }] });
+        const response = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    systemInstruction: { parts: [{ text: systemPrompt(context) }] },
+                    contents,
+                    generationConfig: { temperature: 0.65, maxOutputTokens: 800, topP: 0.95 },
+                }),
+            },
+        );
+        if (!response.ok) {
+            const text = await response.text().catch(() => '');
+            throw new Error(`gemini ${response.status}: ${text.slice(0, 160)}`);
+        }
+        const data = await response.json();
+        const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+        const answer = parts.map(p => p.text || '').join('').trim();
+        if (!answer) throw new Error('gemini: empty answer');
+        return answer;
+    }
+
+    /* ---------------- chat state ---------------- */
+    let messages = loadHistory();
+    let busy = false;
+    let panel = null;
+
+    function loadHistory() {
+        try {
+            const raw = localStorage.getItem(STORE_KEY);
+            const parsed = raw ? JSON.parse(raw) : null;
+            if (Array.isArray(parsed) && parsed.length) return parsed.filter(m => m && typeof m.text === 'string');
+        } catch (err) { /* ignore */ }
+        return [];
+    }
+
+    function saveHistory() {
+        try {
+            localStorage.setItem(STORE_KEY, JSON.stringify(messages.slice(-MAX_STORED)));
+        } catch (err) { /* ignore */ }
+    }
+
+    const welcome = () => 'أهلًا يا منة،\nأنا مساعد مكتبتك. بعرف رفّك: بتقرأي إيه، خلصتي إيه، والجمل اللي حفظتيها.\nاسأليني أي حاجة عن مكتبتك، أو اختاري من الاقتراحات تحت.';
+
+    /* ---------------- UI ---------------- */
+    function buildLauncher() {
+        if (document.querySelector('.chat-launch')) return;
+        const button = document.createElement('button');
+        button.className = 'chat-launch';
+        button.type = 'button';
+        button.setAttribute('aria-label', 'مساعد مكتبتك');
+        button.innerHTML = `${ICONS.chat}<span class="chat-launch-label">اسألي مكتبتك</span>`;
+        button.addEventListener('click', openPanel);
+        document.body.appendChild(button);
+    }
+
+    function openPanel() {
+        if (panel) return;
+        panel = document.createElement('div');
+        panel.className = 'chat-backdrop';
+        panel.innerHTML = `
+            <div class="chat-panel" role="dialog" aria-modal="true" aria-label="مساعد مكتبتك">
+                <header class="chat-head">
+                    <span class="chat-mark">${ICONS.spark}</span>
+                    <div class="chat-head-text">
+                        <p class="chat-title">مساعد مكتبتك</p>
+                        <span class="chat-status" data-state="${GEMINI_API_KEY ? 'on' : 'off'}"><i></i>${GEMINI_API_KEY ? 'متصل' : 'محتاج تفعيل'}</span>
+                    </div>
+                    <button class="chat-close" type="button" aria-label="إغلاق">${ICONS.close}</button>
+                </header>
+                <div class="chat-body" id="chat-body"></div>
+                <div class="chat-chips">${SUGGESTIONS.map(s => `<button class="chat-chip" type="button" data-say="${s}">${s}</button>`).join('')}</div>
+                <form class="chat-compose">
+                    <textarea class="chat-input" rows="1" placeholder="اكتبي سؤالك عن مكتبتك…" aria-label="رسالتك"></textarea>
+                    <button class="chat-send" type="submit" aria-label="إرسال">${ICONS.send}</button>
+                </form>
+            </div>`;
+        document.body.appendChild(panel);
+
+        panel.addEventListener('click', event => {
+            if (event.target === panel) closePanel();
+        });
+        panel.querySelector('.chat-close').addEventListener('click', closePanel);
+        panel.querySelectorAll('.chat-chip').forEach(chip => {
+            chip.addEventListener('click', () => send(chip.dataset.say));
+        });
+        const form = panel.querySelector('.chat-compose');
+        const input = panel.querySelector('.chat-input');
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            send(input.value);
+        });
+        input.addEventListener('input', () => {
+            input.style.height = 'auto';
+            input.style.height = `${Math.min(120, input.scrollHeight)}px`;
+        });
+        input.addEventListener('keydown', event => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                send(input.value);
+            }
+        });
+        document.addEventListener('keydown', escClose);
+
+        if (!messages.length) {
+            messages.push({ role: 'bot', text: welcome() });
+            saveHistory();
+        }
+        paint();
+        setTimeout(() => input.focus(), 120);
+    }
+
+    function escClose(event) {
+        if (event.key === 'Escape') closePanel();
+    }
+
+    function closePanel() {
+        document.removeEventListener('keydown', escClose);
+        if (panel) panel.remove();
+        panel = null;
+    }
+
+    function bubble(msg) {
+        const row = document.createElement('div');
+        row.className = `chat-msg chat-msg--${msg.role === 'user' ? 'user' : 'bot'}`;
+        const text = document.createElement('div');
+        text.className = 'chat-bubble';
+        text.textContent = msg.text;
+        row.appendChild(text);
+        return row;
+    }
+
+    function paint() {
+        const body = panel && panel.querySelector('#chat-body');
+        if (!body) return;
+        body.innerHTML = '';
+        messages.forEach(msg => body.appendChild(bubble(msg)));
+        if (busy) {
+            const row = document.createElement('div');
+            row.className = 'chat-msg chat-msg--bot';
+            row.id = 'chat-typing';
+            row.innerHTML = '<div class="chat-bubble"><span class="chat-typing"><i></i><i></i><i></i></span></div>';
+            body.appendChild(row);
+        }
+        body.scrollTop = body.scrollHeight;
+    }
+
+    async function send(raw) {
+        const text = String(raw || '').trim();
+        if (!text || busy || !panel) return;
+        const input = panel.querySelector('.chat-input');
+        const sendButton = panel.querySelector('.chat-send');
+        input.value = '';
+        input.style.height = 'auto';
+        messages.push({ role: 'user', text });
+        saveHistory();
+        busy = true;
+        sendButton.disabled = true;
+        paint();
+
+        let answer;
+        try {
+            const shelf = await readShelf();
+            const context = shelfContext(shelf);
+            if (GEMINI_API_KEY) {
+                try {
+                    answer = await askModel(messages.slice(0, -1), text, context);
+                } catch (err) {
+                    console.warn('chat:', err);
+                    answer = localAnswer(text, shelf)
+                        || 'مش قادر أوصل للمساعد الذكي دلوقتي. جرّبي تاني بعد شوية — أو اسأليني عن حاجة من مكتبتك زي «بقرأ إيه دلوقتي؟».';
+                }
+            } else {
+                answer = localAnswer(text, shelf) || NEEDS_KEY;
+            }
+        } catch (err) {
+            console.warn('chat shelf:', err);
+            answer = 'مش قادر أقرأ مكتبتك من المتصفح ده دلوقتي. افتحي التطبيق من الرابط الأساسي وجرّبي تاني.';
+        }
+
+        busy = false;
+        if (panel) panel.querySelector('.chat-send').disabled = false;
+        messages.push({ role: 'bot', text: answer });
+        saveHistory();
+        paint();
+        if (panel) panel.querySelector('.chat-input').focus();
+    }
+
+    /* ---------------- boot ---------------- */
+    function boot() {
+        if (!document.body) return;
+        buildLauncher();
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+})();
+
 </script>
 </body>
 </html>

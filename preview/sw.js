@@ -1,5 +1,5 @@
 /* Service worker — makes the app open and read offline after the first visit. */
-const VERSION = 'v8';
+const VERSION = 'chat-v1';
 const CACHE = 'maktabti-preview-' + VERSION;
 const SHELL = './index.html';
 const ASSETS = [
