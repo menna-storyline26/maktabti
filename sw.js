@@ -1,5 +1,5 @@
 /* Service worker — makes the app open and read offline after the first visit. */
-const VERSION = 'v4';
+const VERSION = 'v5';
 const CACHE = 'maktabti-' + VERSION;
 const SHELL = './index.html';
 const ASSETS = [
@@ -32,6 +32,22 @@ self.addEventListener('activate', event => {
         const keys = await caches.keys();
         await Promise.all(keys.filter(k => k.startsWith('maktabti-') && k !== CACHE).map(k => caches.delete(k)));
         await self.clients.claim();
+    })());
+});
+
+/* The page asks for this whenever it opens with a connection, so the cached
+   copy of the app always matches what is deployed, even if the install raced
+   a CDN that was still serving the previous build. */
+self.addEventListener('message', event => {
+    if (!event.data || event.data.type !== 'refresh-shell') return;
+    event.waitUntil((async () => {
+        try {
+            const res = await fetch(new Request(SHELL, { cache: 'reload' }));
+            if (res && res.ok) {
+                const cache = await caches.open(CACHE);
+                await cache.put(SHELL, res.clone());
+            }
+        } catch { /* offline: keep what we have */ }
     })());
 });
 
