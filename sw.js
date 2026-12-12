@@ -1,5 +1,5 @@
 /* Service worker — makes the app open and read offline after the first visit. */
-const VERSION = 'v7';
+const VERSION = 'v8';
 const CACHE = 'maktabti-' + VERSION;
 const SHELL = './index.html';
 const ASSETS = [

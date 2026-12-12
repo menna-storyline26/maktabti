@@ -2603,12 +2603,14 @@ async function uploadPendingPdfs(knownFiles) {
             try {
                 await driveUpload(`book-${item.book.id}.pdf`, item.blob);
                 done += 1;
-                setSyncStatus('syncing', `برفع الكتب ${done}/${pending.length}`);
+                state.uploadProgress = `${done}/${pending.length}`;
+                refreshAccountDialog();
             } catch (err) {
                 console.warn('book upload:', err);
             }
         }
-        setSyncStatus('synced');
+        state.uploadProgress = '';
+        refreshAccountDialog();
     } finally {
         uploading = false;
     }
@@ -2711,6 +2713,11 @@ function syncChipHTML() {
     return `<button class="sync-chip" id="sync-chip" data-action="${status === 'error' ? 'sync-now' : 'account'}" data-state="${status}" title="${state.account ? esc(state.account.email) : 'الكتب على الجهاز'}"><i></i><span>${syncLabel()}</span></button>`;
 }
 
+function refreshAccountDialog() {
+    const d = dialog();
+    if (d && d.open && d.querySelector('.account')) d.querySelector('.dialog-card').innerHTML = accountDialogHTML();
+}
+
 function accountDialogHTML() {
     const account = state.account;
     return `
@@ -2722,6 +2729,7 @@ function accountDialogHTML() {
         ${account ? `
             <p class="account-email">${esc(account.email)}</p>
             <p class="muted small">${account.lastSync ? `آخر مزامنة: ${new Date(account.lastSync).toLocaleString('ar-EG')}` : 'لسه ما اتزامنتش'}</p>
+            ${state.uploadProgress ? `<p class="muted small">برفع ملفات الكتب في الخلفية: ${esc(state.uploadProgress)}</p>` : ''}
             <button class="btn btn--primary btn--wide" data-action="sync-now">زامني دلوقتي</button>
             <button class="btn btn--ghost btn--wide" data-action="signout">تسجيل الخروج</button>` : `
             <p class="muted">انت مش مسجل دخول. الكتب على الجهاز ده بس.</p>
