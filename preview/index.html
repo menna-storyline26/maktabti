@@ -2379,19 +2379,43 @@ async function driveDownload(id) {
 }
 
 async function driveUpload(name, blob, existingId) {
-    const metadata = { name, parents: existingId ? undefined : ['appDataFolder'] };
+    const token = await accessToken(false);
+    const metadata = { name };
+    if (!existingId) metadata.parents = ['appDataFolder'];
+
+    // Simple multipart upload keeps everything on one CORS-safe request. The
+    // resumable session endpoint is only worth it for large books.
+    if (blob.size <= 4.5 * 1024 * 1024) {
+        const boundary = 'maktabti' + Math.random().toString(36).slice(2);
+        const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`;
+        const fileHead = `--${boundary}\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`;
+        const tail = `\r\n--${boundary}--`;
+        const body = new Blob([head, fileHead, blob, tail]);
+        const url = existingId
+            ? `${UPLOAD}/files/${existingId}?uploadType=multipart`
+            : `${UPLOAD}/files?uploadType=multipart`;
+        const response = await fetch(url, {
+            method: existingId ? 'PATCH' : 'POST',
+            headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': `multipart/related; boundary=${boundary}`,
+            },
+            body,
+        });
+        if (!response.ok) throw new Error(`drive upload ${response.status}`);
+        return response.json();
+    }
+
     const startUrl = existingId
         ? `${UPLOAD}/files/${existingId}?uploadType=resumable`
         : `${UPLOAD}/files?uploadType=resumable`;
-    const method = existingId ? 'PATCH' : 'POST';
     const started = await apiFetch(startUrl, {
-        method,
+        method: existingId ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json; charset=UTF-8' },
         body: JSON.stringify(metadata),
     });
     const location = started.headers.get('Location');
     if (!location) throw new Error('drive: no upload url');
-    const token = await accessToken(false);
     const put = await fetch(location, {
         method: 'PUT',
         headers: { 'Content-Type': blob.type || 'application/octet-stream' },
