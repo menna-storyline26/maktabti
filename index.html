@@ -947,6 +947,10 @@ dialog::backdrop { background: rgba(35, 27, 24, 0.45); backdrop-filter: blur(3px
 
 .folder:hover { transform: translateY(-2px); box-shadow: var(--shadow-2); }
 
+.folder--plain { background: linear-gradient(160deg, #fffdf9, #f3ece2); border-style: dashed; }
+.folder--plain::before { background: var(--line-soft); }
+.folder--plain .folder-name { font-size: 17px; color: var(--ink-2); }
+
 .folder-name {
     font-family: var(--font-display);
     font-size: 19px;
@@ -1226,6 +1230,9 @@ function categoriesOf(books) {
 }
 
 const SUGGESTED_CATEGORIES = ['رواية', 'تطوير ذات', 'علمي', 'تاريخ', 'شعر', 'سيرة'];
+const NO_CATEGORY = '__no_category__';
+
+const folderLabel = () => (state.folder === NO_CATEGORY ? 'بدون تصنيف' : state.folder);
 
 const esc = text => String(text == null ? '' : text)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -1306,6 +1313,7 @@ function statusChip(book) {
 
 function folderBooks() {
     if (!state.folder) return state.books;
+    if (state.folder === NO_CATEGORY) return state.books.filter(book => !categoryOf(book));
     return state.books.filter(book => categoryOf(book) === state.folder);
 }
 
@@ -1331,13 +1339,15 @@ function searchBoxHTML() {
 
 function foldersHTML() {
     const cats = categoriesOf(state.books);
-    if (!cats.length) return '';
+    const uncategorized = state.books.filter(book => !categoryOf(book)).length;
+    if (!cats.length && !uncategorized) return '';
     const total = state.books.length || 1;
+    const folderCount = cats.length + (uncategorized ? 1 : 0);
     return `
         <section class="folders">
             <div class="shelf-head">
                 <h2>التصنيفات</h2>
-                <span class="muted small">${cats.length} ${cats.length === 1 ? 'تصنيف' : 'تصنيفات'}</span>
+                <span class="muted small">${folderCount} ${folderCount === 1 ? 'تصنيف' : 'تصنيفات'}</span>
             </div>
             <div class="folder-row">
                 ${cats.map(([name, count]) => `
@@ -1346,6 +1356,12 @@ function foldersHTML() {
                         <span class="folder-meta">${count} ${count === 1 ? 'كتاب' : 'كتب'}</span>
                         <span class="folder-bar"><i style="width:${Math.round((count / total) * 100)}%"></i></span>
                     </button>`).join('')}
+                ${uncategorized ? `
+                    <button class="folder folder--plain" data-action="folder" data-category="${NO_CATEGORY}">
+                        <span class="folder-name">بدون تصنيف</span>
+                        <span class="folder-meta">${uncategorized} ${uncategorized === 1 ? 'كتاب' : 'كتب'}</span>
+                        <span class="folder-bar"><i style="width:${Math.round((uncategorized / total) * 100)}%"></i></span>
+                    </button>` : ''}
             </div>
         </section>`;
 }
@@ -1355,7 +1371,7 @@ function folderHeadHTML(total) {
         <div class="folder-head">
             <button class="back" data-action="folder-back">${ICON.back}<span>الرئيسية</span></button>
             <div class="folder-title">
-                <h1 class="folder-h1">${esc(state.folder)}</h1>
+                <h1 class="folder-h1">${esc(folderLabel())}</h1>
                 <p class="brand-sub">${total} ${total === 1 ? 'كتاب' : 'كتب'} في التصنيف ده</p>
             </div>
         </div>`;
@@ -1364,8 +1380,8 @@ function folderHeadHTML(total) {
 function shelfBodyHTML(list) {
     if (!state.books.length) return emptyHTML();
     if (!list.length) {
-        if (state.query) return `<p class="muted result-note">مفيش حاجة بالبحث ده${state.folder ? ` في «${esc(state.folder)}»` : ''}. جرّبي اسم تاني.</p>`;
-        if (state.filter !== 'all') return `<p class="muted result-note">مفيش كتب بالحالة دي${state.folder ? ` في «${esc(state.folder)}»` : ''}.</p>`;
+        if (state.query) return `<p class="muted result-note">مفيش حاجة بالبحث ده${state.folder ? ` في «${esc(folderLabel())}»` : ''}. جرّبي اسم تاني.</p>`;
+        if (state.filter !== 'all') return `<p class="muted result-note">مفيش كتب بالحالة دي${state.folder ? ` في «${esc(folderLabel())}»` : ''}.</p>`;
         return `<p class="muted result-note">التصنيف ده لسه فاضي.</p>`;
     }
     return `<div class="shelves" id="shelves"></div>`;
@@ -1560,7 +1576,11 @@ function render() {
     const app = document.getElementById('app');
     const book = state.openId ? bookById(state.openId) : null;
     if (state.openId && !book) state.openId = null;
-    if (state.folder && !state.books.some(b => categoryOf(b) === state.folder)) state.folder = null;
+    if (state.folder === NO_CATEGORY) {
+        if (!state.books.some(b => !categoryOf(b))) state.folder = null;
+    } else if (state.folder && !state.books.some(b => categoryOf(b) === state.folder)) {
+        state.folder = null;
+    }
     if (book) {
         app.innerHTML = bookHTML(book);
     } else {
