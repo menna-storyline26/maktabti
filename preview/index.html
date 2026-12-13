@@ -2574,6 +2574,7 @@ body:has(.login-page) .chat-launch { display: none; }
     const STATE_KEY = 'sync-state';
     const SKIP_KEY = 'maktabti-local-only';
     const SIGNATURE_KEY = 'maktabti-sync-signature';
+    const FRESH_KEY = 'maktabti_v8_fresh';
     const DB_NAME = 'maktabti';
 
     let token = (window.MaktabtiAuth && window.MaktabtiAuth.token()) || '';
@@ -2868,11 +2869,9 @@ body:has(.login-page) .chat-launch { display: none; }
             const downloadOnly = localBooks.length === 0 && cloudBooks.length > 0;
             if (downloadOnly) {
                 report('بجهّز مكتبتك…', 0.6);
-            } else if (!mergedBooks.length) {
+            } else if (!mergedBooks.length && !file) {
+                // رف فاضي وسحابة فاضية: مفيش حاجة تترفع.
                 report('بنجهّز حسابك…', 0.4);
-                await writeCloud({
-                    app: 'maktabti', version: 1, savedAt: new Date().toISOString(), books: mergedBooks, settings: mergedSettings,
-                }, file);
             } else {
                 report('بحفظ الرف على حسابك…', 0.2);
                 await writeCloud({
@@ -3106,9 +3105,53 @@ body:has(.login-page) .chat-launch { display: none; }
         host.appendChild(gear);
     }
 
+    /* ---------------- تصفير محلي مرة واحدة (v8) ---------------- */
+    function clearStores() {
+        return new Promise(resolve => {
+            let req;
+            try { req = indexedDB.open(DB_NAME, 1); } catch (err) { resolve(false); return; }
+            req.onupgradeneeded = () => {
+                const d = req.result;
+                if (!d.objectStoreNames.contains('books')) d.createObjectStore('books', { keyPath: 'id' });
+                if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'id' });
+                if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'key' });
+            };
+            req.onerror = () => resolve(false);
+            req.onblocked = () => resolve(false);
+            req.onsuccess = () => {
+                const d = req.result;
+                try {
+                    const tx = d.transaction(['books', 'files', 'meta'], 'readwrite');
+                    tx.objectStore('books').clear();
+                    tx.objectStore('files').clear();
+                    tx.objectStore('meta').clear();
+                    tx.oncomplete = () => { d.close(); resolve(true); };
+                    tx.onerror = () => { d.close(); resolve(false); };
+                    tx.onabort = () => { d.close(); resolve(false); };
+                } catch (err) { d.close(); resolve(false); }
+            };
+        });
+    }
+
+    // بتمسح كل حاجة على الجهاز مرة واحدة بس، قبل أي مزامنة، وبعدها العلامة بتمنعها للأبد.
+    async function freshOnce() {
+        let done = false;
+        try { done = localStorage.getItem(FRESH_KEY) === '1'; } catch (err) { /* ignore */ }
+        if (done) return false;
+        await clearStores();
+        try {
+            localStorage.clear();
+            sessionStorage.clear();
+            localStorage.setItem(FRESH_KEY, '1');
+        } catch (err) { /* ignore */ }
+        token = (window.MaktabtiAuth && window.MaktabtiAuth.token()) || '';
+        return true;
+    }
+
     /* ---------------- boot ---------------- */
-    function boot() {
+    async function boot() {
         if (!document.body) return;
+        if (await freshOnce()) { location.replace(location.pathname + location.search); return; }
         const module = window.MaktabtiAuth;
         const returned = module && module.returned;
         const signed = !!(module && module.hasToken());
@@ -3161,7 +3204,7 @@ body:has(.login-page) .chat-launch { display: none; }
 (function () {
     'use strict';
 
-    const BUILD_TAG = 'v7';
+    const BUILD_TAG = 'v8';
     const CHAT_ENDPOINT = 'https://lib-proxy.maktabti-reading.workers.dev/chat';
     const CHAT_GOOGLE_CLIENT_ID = '507265551325-vc4ib12qjd61ujgsr9uqav3fjc5dp84s.apps.googleusercontent.com';
     let googleCredential = (window.MaktabtiAuth && window.MaktabtiAuth.token()) || '';
