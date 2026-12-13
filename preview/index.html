@@ -2590,7 +2590,7 @@ body:has(.login-page) .chat-launch { display: none; }
         });
     }
 
-    function getToken(interactive) {
+    function getToken() {
         if (token) return Promise.resolve(token);
         return loadGis().then(() => new Promise((resolve, reject) => {
             const client = window.google.accounts.oauth2.initTokenClient({
@@ -2602,7 +2602,7 @@ body:has(.login-page) .chat-launch { display: none; }
                 },
                 error_callback: () => reject(new Error('sign_in')),
             });
-            client.requestAccessToken({ prompt: interactive ? 'consent' : '' });
+            client.requestAccessToken({ prompt: '' });
         }));
     }
 
@@ -2629,7 +2629,7 @@ body:has(.login-page) .chat-launch { display: none; }
     }
 
     async function sync() {
-        await getToken(true);
+        await getToken();
         const [localBooks, localSettings, state] = await Promise.all([all('books'), getMeta('settings'), getMeta(STATE_KEY)]);
         const known = new Set((state && state.ids) || []);
         const deleted = new Set((state && state.deleted) || []);
@@ -2667,7 +2667,7 @@ body:has(.login-page) .chat-launch { display: none; }
         const known = new Set(books.map(book => book.id));
         return files.filter(record => record && record.blob && !known.has(record.id)).map(record => ({
             id: record.id,
-            name: (record.blob.name || 'ملف من غير اسم').replace(/\.pdf$/i, ''),
+            name: (record.blob.name || 'ملف PDF من غير اسم').replace(/\.pdf$/i, ''),
         }));
     }
 
