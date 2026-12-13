@@ -3020,7 +3020,6 @@ body:has(.login-page) .chat-launch { display: none; }
                 <p>سجّلي دخول بجوجل عشان مكتبتك تكون معاكي على أي جهاز.</p>
                 <button type="button" class="sync-gate-button" data-gate="signin">تسجيل الدخول بجوجل</button>
                 <p class="sync-gate-status" role="status"></p>
-                <button type="button" class="sync-gate-skip" data-gate="skip">من غير حساب</button>
             </div>`);
         el.querySelector('[data-gate="signin"]').addEventListener('click', () => {
             if (!window.MaktabtiAuth) { el.querySelector('.sync-gate-status').textContent = 'تسجيل الدخول مش متاح دلوقتي. جرّبي تحديث الصفحة.'; return; }
