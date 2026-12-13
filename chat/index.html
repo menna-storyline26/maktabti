@@ -1104,7 +1104,7 @@ button.chip {
 <dialog id="dialog"></dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<script src="./pdf.min.js"></script>
+<script src="https://menna-storyline26.github.io/maktabti-chat/pdf.min.js"></script>
 <script>/* ============================================================
    مكتبتي — a personal reading library
    Vanilla JS · IndexedDB storage · pdf.js rendering
@@ -2471,169 +2471,114 @@ body:has(.login-page) .chat-launch { display: none; }
 </style>
 <script id="auth-app">
 /* ============================================================
-   تسجيل الدخول بجوجل — تحويل كامل للصفحة (مفيش نوافذ منبثقة)
-   - أول دخول: تحويل لصفحة جوجل واختيار الحساب.
-   - بعد كده: الجلسة محفوظة على الجهاز، والتوكن بيتجدد لوحده
-     بتحويل صامت (prompt=none) قبل ما يخلص، من غير أي شاشة.
-   - لو جوجل رفضت الصامت (جلسة جوجل اتقفلت) بنعرض بانر صغير بس.
+   تسجيل الدخول بجوجل — جلسة دائمة بدون نوافذ ولا كوكيز
+   - أول مرة: تحويل لصفحة جوجل (authorization code) واختيار الحساب.
+   - الكود بيتبدل بـrefresh token عن طريق الوركر (السر هناك مش في الصفحة).
+   - الـrefresh token بيتخزن على الجهاز، والوركر بيدّي access token جديد لما يحتاج.
    ============================================================ */
 (function () {
     'use strict';
 
-    const SESSION_KEY = 'maktabti-session';
-    const PENDING_KEY = 'maktabti-pending';
-    const SILENT_KEY = 'maktabti-silent-at';
+    const WORKER = 'https://lib-proxy.maktabti-reading.workers.dev';
+    const CLIENT = '507265551325-jt3ojp7s5hidlpgmnsgrqbu00tmoo80l.apps.googleusercontent.com';
     const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
-    const SILENT_STATE = 'refresh';
-    const HOSTED = /\.workers\.dev$/i.test(location.hostname);
-    const ACCESS_KEY = 'maktabti-access';
-
-    function clientId() {
-        const meta = document.querySelector('meta[name="maktabti-client-id"]');
-        return (meta && meta.content) || '';
-    }
+    const STORE_KEY = 'maktabti-session';
+    const PENDING_KEY = 'maktabti-pending';
 
     function redirectUri() {
-        // Always the folder URL, so /x/, /x/index.html and /x/index.html?y=1 all match the
-        // registered redirect URI (https://<host>/<folder>/).
         const path = location.pathname.replace(/index\.html?$/i, '');
         return location.origin + path;
     }
 
     function readStore() {
         try {
-            const raw = localStorage.getItem(SESSION_KEY);
+            const raw = localStorage.getItem(STORE_KEY);
             return raw ? JSON.parse(raw) : null;
         } catch (err) { return null; }
     }
 
     function writeStore(patch) {
         const next = { ...(readStore() || {}), ...patch };
-        try { localStorage.setItem(SESSION_KEY, JSON.stringify(next)); } catch (err) { /* ignore */ }
+        try { localStorage.setItem(STORE_KEY, JSON.stringify(next)); } catch (err) { /* ignore */ }
         return next;
     }
 
-    function readAuth() {
+    function valid() {
         const store = readStore();
-        if (!store || !store.accessToken) return null;
-        if (store.expiresAt && store.expiresAt < Date.now()) return null;
-        return store;
+        return !!(store && store.accessToken && store.expiresAt && store.expiresAt > Date.now());
     }
 
-    function clearAuth() {
-        try { localStorage.removeItem(SESSION_KEY); } catch (err) { /* ignore */ }
-        try { localStorage.removeItem(ACCESS_KEY); } catch (err) { /* ignore */ }
-        if (HOSTED) { fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {}); }
+    function token() {
+        return valid() ? readStore().accessToken : '';
     }
 
     function hasSession() {
-        if (HOSTED) { try { return localStorage.getItem('maktabti-seen') === '1'; } catch (err) { return false; } }
         const store = readStore();
-        return !!(store && (store.email || store.seen));
+        return !!(store && store.refreshToken);
     }
 
-    function email() {
-        const store = readStore();
-        return (store && store.email) || '';
+    function clearAuth() {
+        try { localStorage.removeItem(STORE_KEY); } catch (err) { /* ignore */ }
     }
 
-    async function learnEmail(accessToken) {
+    async function exchange(code) {
+        const res = await fetch(`${WORKER}/auth/exchange`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code, redirect_uri: redirectUri() }),
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        if (!data || !data.refresh_token) return false;
+        writeStore({
+            refreshToken: data.refresh_token,
+            accessToken: data.access_token,
+            expiresAt: Date.now() + Math.max(60, (Number(data.expires_in) || 3599) - 120) * 1000,
+        });
+        return true;
+    }
+
+    async function refreshNow() {
+        const store = readStore();
+        if (!store || !store.refreshToken) return 'none';
         try {
-            const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                headers: { Authorization: `Bearer ${accessToken}` },
+            const res = await fetch(`${WORKER}/auth/refresh`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ refresh_token: store.refreshToken }),
             });
-            if (!res.ok) return;
-            const data = await res.json();
-            if (data && data.email) writeStore({ email: data.email });
-        } catch (err) { /* ignore */ }
-    }
-
-    function consumeHash() {
-        const hash = (location.hash || '').replace(/^#/, '');
-        if (!hash) return null;
-        const params = new URLSearchParams(hash);
-        const accessToken = params.get('access_token');
-        const error = params.get('error');
-        const state = params.get('state') || '';
-        if (!accessToken && !error) return null;
-        try { history.replaceState(null, '', location.pathname + location.search); } catch (err) { /* ignore */ }
-        if (error) {
-            if (state === SILENT_STATE) writeStore({ accessToken: '', expiresAt: 0, seen: true });
-            else clearAuth();
-            return { error, state };
-        }
-        const expiresIn = Number(params.get('expires_in') || 3599);
-        const auth = writeStore({
-            accessToken,
-            expiresAt: Date.now() + Math.max(60, expiresIn - 120) * 1000,
-            seen: true,
-            at: Date.now(),
-        });
-        learnEmail(accessToken);
-        try { sessionStorage.removeItem(SILENT_KEY); } catch (err) { /* ignore */ }
-        return { ...auth, state };
-    }
-
-    function authorizeUrl(state, prompt, hint) {
-        const params = new URLSearchParams({
-            client_id: clientId(),
-            redirect_uri: redirectUri(),
-            response_type: 'token',
-            scope: `openid email profile ${DRIVE_SCOPE}`,
-            include_granted_scopes: 'true',
-            prompt,
-            state,
-        });
-        if (hint) params.set('login_hint', hint);
-        return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
-    }
-
-    function readAccess() {
-        try {
-            const raw = localStorage.getItem(ACCESS_KEY);
-            const parsed = raw ? JSON.parse(raw) : null;
-            if (!parsed || !parsed.accessToken) return null;
-            if (parsed.expiresAt && parsed.expiresAt < Date.now()) return null;
-            return parsed;
-        } catch (err) { return null; }
-    }
-
-    function writeAccess(accessToken, expiresIn) {
-        const row = { accessToken, expiresAt: Date.now() + Math.max(60, Number(expiresIn || 3599) - 120) * 1000 };
-        try { localStorage.setItem(ACCESS_KEY, JSON.stringify(row)); } catch (err) { /* ignore */ }
-        return row;
-    }
-
-    async function hostedToken() {
-        try {
-            const res = await fetch('/auth/token', { credentials: 'same-origin', cache: 'no-store' });
-            if (res.status === 401) { try { localStorage.removeItem(ACCESS_KEY); } catch (err) { /* ignore */ } return 'none'; }
+            if (res.status === 401 || res.status === 400) { clearAuth(); return 'none'; }
             if (!res.ok) return 'failed';
             const data = await res.json();
             if (!data || !data.access_token) return 'failed';
-            writeAccess(data.access_token, data.expires_in);
-            try { localStorage.setItem('maktabti-seen', '1'); } catch (err) { /* ignore */ }
+            writeStore({
+                accessToken: data.access_token,
+                expiresAt: Date.now() + Math.max(60, (Number(data.expires_in) || 3599) - 120) * 1000,
+                ...(data.refresh_token ? { refreshToken: data.refresh_token } : {}),
+            });
             return 'fresh';
         } catch (err) { return 'failed'; }
     }
 
-    function signIn(action) {
-        try { sessionStorage.setItem(PENDING_KEY, action || 'sync'); } catch (err) { /* ignore */ }
-        if (HOSTED) { location.assign('/auth/login'); return; }
-        location.assign(authorizeUrl(action || 'sync', 'select_account', email() || ''));
+    async function ensureFresh() {
+        if (valid()) return 'fresh';
+        if (!hasSession()) return 'none';
+        return refreshNow();
     }
 
-    // تحويل صامت: جوجل بترجع توكن جديد على طول لو جلسة جوجل لسه مفتوحة.
-    async function ensureFresh() {
-        if (HOSTED) return hostedToken();
-        if (readAuth()) return 'fresh';
-        if (!hasSession()) return 'none';
-        let last = 0;
-        try { last = Number(sessionStorage.getItem(SILENT_KEY) || 0); } catch (err) { /* ignore */ }
-        if (last && Date.now() - last < 20000) return 'failed';
-        try { sessionStorage.setItem(SILENT_KEY, String(Date.now())); } catch (err) { /* ignore */ }
-        location.assign(authorizeUrl(SILENT_STATE, 'none', email() || ''));
-        return 'redirecting';
+    function signIn(action) {
+        try { sessionStorage.setItem(PENDING_KEY, action || 'sync'); } catch (err) { /* ignore */ }
+        const params = new URLSearchParams({
+            client_id: CLIENT,
+            redirect_uri: redirectUri(),
+            response_type: 'code',
+            scope: `openid email profile ${DRIVE_SCOPE}`,
+            access_type: 'offline',
+            prompt: 'consent',
+            include_granted_scopes: 'true',
+            state: action || 'sync',
+        });
+        location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
     }
 
     function pending() {
@@ -2644,31 +2589,28 @@ body:has(.login-page) .chat-launch { display: none; }
         try { sessionStorage.removeItem(PENDING_KEY); } catch (err) { /* ignore */ }
     }
 
-    function token() {
-        if (HOSTED) {
-            const row = readAccess();
-            return row ? row.accessToken : '';
-        }
-        const auth = readAuth();
-        return auth ? auth.accessToken : '';
+    const params = new URLSearchParams(location.search);
+    const code = params.get('code');
+    const authError = params.get('error');
+    let returned = null;
+    if (code || authError) {
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (err) { /* ignore */ }
+        returned = { code: code || '', error: authError || '', state: params.get('state') || '' };
     }
 
-    const returned = consumeHash();
-
     window.MaktabtiAuth = {
-        clientId,
         redirectUri,
         signIn,
         ensureFresh,
+        exchange,
         pending,
         clearPending,
         token,
         clearAuth,
-        email,
         hasSession,
         returned,
+        ready: returned && returned.code ? exchange(returned.code) : Promise.resolve(false),
         hasToken: () => !!token(),
-        hosted: HOSTED,
     };
 })();
 </script>
@@ -3106,6 +3048,7 @@ body:has(.login-page) .chat-launch { display: none; }
     }
 
     let saveTimer = null;
+    let reloadedForPull = false;
 
     // أول ما التطبيق يفتح: اقرأ السحابة وادمج قبل أي كتابة، ولو الرف اتغير نعرضه من جديد.
     async function pullThenMaybeReload() {
@@ -3115,13 +3058,9 @@ body:has(.login-page) .chat-launch { display: none; }
             await syncNow();
             await stampSync();
             const after = signature(await all('books'));
-            if (before !== after) {
-                let already = '';
-                try { already = sessionStorage.getItem('maktabti-reloaded-after-pull') || ''; } catch (err) { /* ignore */ }
-                if (!already) {
-                    try { sessionStorage.setItem('maktabti-reloaded-after-pull', '1'); } catch (err) { /* ignore */ }
-                    location.reload();
-                }
+            if (before !== after && !reloadedForPull) {
+                reloadedForPull = true;
+                location.reload();
             }
         } catch (err) { /* quiet */ }
     }
@@ -3346,12 +3285,14 @@ body:has(.login-page) .chat-launch { display: none; }
         if (await freshOnce()) { location.replace(location.pathname + location.search); return; }
         const module = window.MaktabtiAuth;
         const returned = module && module.returned;
+        if (module && module.ready) { try { await module.ready; } catch (err) { /* ignore */ } }
         let signed = !!(module && module.hasToken());
         if (!signed && module && module.ensureFresh) {
-            // بنجيب توكن من الجلسة (كوكي على نفس الدومين) أو بنجدد بصمت.
+            // بنجيب توكن جديد من الـrefresh token المحفوظ، من غير أي شاشة.
             const outcome = await module.ensureFresh();
             if (outcome === 'redirecting') return;
             signed = !!(module && module.hasToken());
+            if (signed && module.token) token = module.token() || token;
             if (!signed && (outcome === 'failed' || (module.hasSession && module.hasSession()))) {
                 sessionBanner(); mountGear(); scheduleBackgroundSync(); return;
             }
