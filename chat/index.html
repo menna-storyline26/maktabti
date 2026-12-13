@@ -1801,7 +1801,7 @@ async function handleAttachFile(file, bookId) {
                 else if (result === 'same') toast('الملف موجود في حسابك بالفعل ✓', 4000);
                 else if (result === 'cloud_newer') toast('اتحفظ على الجهاز. في نسخة أحدث في حسابك.', 5000);
                 else toast('اتحفظ على الجهاز. الرفع هيكمل لما النت يرجع.', 6000);
-            }).catch(() => toast('اتحفظ على الجهاز. الرفع هيكمل لما النت يرجع.', 6000));
+            }).catch(() => toast('الملف اتحفظ على الجهاز. الرفع وقف — من الاعدادات ← ملفات الكتب اضغطي «ارفعيه» وهيكمّل من مكانه.', 9000));
         }
         await openReader(bookId, 1);
     } catch (err) {
@@ -2936,40 +2936,116 @@ body:has(.login-page) .chat-launch { display: none; }
         if (el) { el.hidden = true; el.textContent = ''; }
     }
 
-    function uploadBlob(bookId, blob, existing) {
+    const CHUNK = 8 * 1024 * 1024;
+
+    function startSession(bookId, blob, existing) {
+        const url = existing
+            ? `https://www.googleapis.com/upload/drive/v3/files/${existing.id}?uploadType=resumable`
+            : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable';
+        return fetch(url, {
+            method: existing ? 'PATCH' : 'POST',
+            headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json; charset=UTF-8',
+                'X-Upload-Content-Type': blob.type || 'application/pdf',
+                'X-Upload-Content-Length': String(blob.size),
+            },
+            body: JSON.stringify(existing ? {} : { name: fileCloudName(bookId), parents: ['appDataFolder'] }),
+        }).then(res => {
+            if (res.status === 401) { token = ''; if (window.MaktabtiAuth) window.MaktabtiAuth.clearAuth(); }
+            if (!res.ok) throw new Error(`session_${res.status}`);
+            const location = res.headers.get('Location');
+            if (!location) throw new Error('session_no_location');
+            return location;
+        });
+    }
+
+    function putChunk(session, blob, start, end, total) {
         return new Promise((resolve, reject) => {
             const xhr = new XMLHttpRequest();
-            let body;
-            if (existing) {
-                xhr.open('PATCH', `https://www.googleapis.com/upload/drive/v3/files/${existing.id}?uploadType=media`);
-                body = blob;
-                xhr.setRequestHeader('Content-Type', blob.type || 'application/pdf');
-            } else {
-                const boundary = 'maktabti-file-boundary';
-                xhr.open('POST', 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart');
-                body = new Blob([
-                    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
-                    JSON.stringify({ name: fileCloudName(bookId), parents: ['appDataFolder'] }),
-                    `\r\n--${boundary}\r\nContent-Type: ${blob.type || 'application/pdf'}\r\n\r\n`,
-                    blob,
-                    `\r\n--${boundary}--`,
-                ], { type: `multipart/related; boundary=${boundary}` });
-            }
-            xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            xhr.open('PUT', session);
+            xhr.setRequestHeader('Content-Range', `bytes ${start}-${end - 1}/${total}`);
             xhr.upload.onprogress = event => {
-                if (event.lengthComputable) pill('برفع ملف الكتاب…', event.loaded / event.total);
+                if (event.lengthComputable) pill('برفع ملف الكتاب…', (start + event.loaded) / total);
             };
-            xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve(true) : reject(new Error(`upload_${xhr.status}`)));
-            xhr.onerror = () => reject(new Error('upload_network'));
-            xhr.ontimeout = () => reject(new Error('upload_timeout'));
-            xhr.timeout = 180000;
-            xhr.send(body);
+            xhr.onload = () => {
+                if (xhr.status === 308) {
+                    const range = xhr.getResponseHeader('Range');
+                    resolve({ done: false, offset: range ? Number(String(range).split('-')[1]) + 1 : end });
+                    return;
+                }
+                if (xhr.status >= 200 && xhr.status < 300) { resolve({ done: true, offset: total }); return; }
+                reject(new Error(`chunk_${xhr.status}`));
+            };
+            xhr.onerror = () => reject(new Error('chunk_network'));
+            xhr.timeout = 300000;
+            xhr.ontimeout = () => reject(new Error('chunk_timeout'));
+            xhr.send(blob.slice(start, end));
         });
+    }
+
+    function sessionOffset(session, total) {
+        return new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open('PUT', session);
+            xhr.setRequestHeader('Content-Range', `bytes */${total}`);
+            xhr.onload = () => {
+                if (xhr.status === 308) {
+                    const range = xhr.getResponseHeader('Range');
+                    resolve({ done: false, offset: range ? Number(String(range).split('-')[1]) + 1 : 0 });
+                    return;
+                }
+                if (xhr.status >= 200 && xhr.status < 300) { resolve({ done: true, offset: total }); return; }
+                reject(new Error(`resume_${xhr.status}`));
+            };
+            xhr.onerror = () => reject(new Error('resume_network'));
+            xhr.timeout = 60000;
+            xhr.ontimeout = () => reject(new Error('resume_timeout'));
+            xhr.send();
+        });
+    }
+
+    // رفع مقطّع (resumable): بيشتغل مع الملفات الكبيرة، وبيكمّل من مكانه لو النت وقع.
+    async function uploadBlob(bookId, blob, existing) {
+        const total = blob.size;
+        const session = await startSession(bookId, blob, existing);
+        let offset = 0;
+        let failures = 0;
+        pill('برفع ملف الكتاب…', 0);
+        while (offset < total) {
+            const end = Math.min(offset + CHUNK, total);
+            try {
+                const result = await putChunk(session, blob, offset, end, total);
+                if (result.done) { offset = total; break; }
+                offset = result.offset;
+                failures = 0;
+            } catch (err) {
+                failures += 1;
+                if (failures > 5) throw err;
+                pill(`برفع ملف الكتاب… (بحاول تاني ${failures})`, offset / total);
+                await new Promise(resolve => setTimeout(resolve, 1500 * failures));
+                try {
+                    const state = await sessionOffset(session, total);
+                    if (state.done) { offset = total; break; }
+                    offset = state.offset;
+                } catch (resumeErr) { /* keep current offset */ }
+            }
+        }
+        pill('بخلص رفع الملف…', 0.99);
+        return true;
     }
 
     async function uploadBookFile(book) {
         const record = await localFile(book.id);
         if (!record || !record.blob) return 'no_local_file';
+        if (window.MaktabtiAuth && window.MaktabtiAuth.ensureFresh) {
+            try {
+                const outcome = await window.MaktabtiAuth.ensureFresh();
+                const fresh = window.MaktabtiAuth.token && window.MaktabtiAuth.token();
+                if (fresh) token = fresh;
+                if (outcome === 'none' && !fresh) return 'sign_in';
+            } catch (err) { /* ignore */ }
+        }
         const existing = await cloudFile(fileCloudName(book.id));
         if (existing) {
             const cloudTime = Date.parse(existing.modifiedTime || 0) || 0;
@@ -3534,7 +3610,7 @@ body:has(.login-page) .chat-launch { display: none; }
 (function () {
     'use strict';
 
-    const BUILD_TAG = 'v16';
+    const BUILD_TAG = 'v17';
     const CHAT_ENDPOINT = 'https://lib-proxy.maktabti-reading.workers.dev/chat';
     const CHAT_GOOGLE_CLIENT_ID = '507265551325-vc4ib12qjd61ujgsr9uqav3fjc5dp84s.apps.googleusercontent.com';
     let googleCredential = (window.MaktabtiAuth && window.MaktabtiAuth.token()) || '';
