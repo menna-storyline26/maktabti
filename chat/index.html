@@ -2568,17 +2568,7 @@ body:has(.login-page) .chat-launch { display: none; }
 
     function signIn(action) {
         try { sessionStorage.setItem(PENDING_KEY, action || 'sync'); } catch (err) { /* ignore */ }
-        const params = new URLSearchParams({
-            client_id: CLIENT,
-            redirect_uri: redirectUri(),
-            response_type: 'code',
-            scope: `openid email profile ${DRIVE_SCOPE}`,
-            access_type: 'offline',
-            prompt: 'consent',
-            include_granted_scopes: 'true',
-            state: action || 'sync',
-        });
-        location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+        location.assign(`${WORKER}/auth/login`);
     }
 
     function pending() {
@@ -2589,13 +2579,17 @@ body:has(.login-page) .chat-launch { display: none; }
         try { sessionStorage.removeItem(PENDING_KEY); } catch (err) { /* ignore */ }
     }
 
-    const params = new URLSearchParams(location.search);
-    const code = params.get('code');
-    const authError = params.get('error');
+    // الوركر بيرجّع الـrefresh token في الـhash بعد الدخول؛ بنحفظه وننضّف العنوان.
+    const hash = (location.hash || '').replace(/^#/, '');
     let returned = null;
-    if (code || authError) {
-        try { history.replaceState(null, '', location.pathname + location.hash); } catch (err) { /* ignore */ }
-        returned = { code: code || '', error: authError || '', state: params.get('state') || '' };
+    if (hash) {
+        const hp = new URLSearchParams(hash);
+        const rt = hp.get('rt');
+        if (rt) {
+            writeStore({ refreshToken: rt, accessToken: '', expiresAt: 0 });
+            try { history.replaceState(null, '', location.pathname + location.search); } catch (err) { /* ignore */ }
+            returned = { state: 'login' };
+        }
     }
 
     window.MaktabtiAuth = {
@@ -2609,7 +2603,7 @@ body:has(.login-page) .chat-launch { display: none; }
         clearAuth,
         hasSession,
         returned,
-        ready: returned && returned.code ? exchange(returned.code) : Promise.resolve(false),
+        ready: returned && returned.state === 'login' ? refreshNow() : Promise.resolve(false),
         hasToken: () => !!token(),
     };
 })();
