@@ -1249,12 +1249,12 @@ const esc = text => String(text == null ? '' : text)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-function toast(message) {
+function toast(message, ms) {
     const el = document.getElementById('toast');
     el.textContent = message;
     el.classList.add('is-on');
     clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => el.classList.remove('is-on'), 2200);
+    toast.timer = setTimeout(() => el.classList.remove('is-on'), ms || 2200);
 }
 
 /* ---------------- state ---------------- */
@@ -1843,7 +1843,7 @@ async function openReader(bookId, page) {
         const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
         toast(offline
             ? 'الكتاب ده لسه مش متخزن على الجهاز. أول ما النت يرجع، افتحيه مرة واحدة وهيتحفظ ويتفتح بعدها أوفلاين.'
-            : 'ملف الكتاب مش موجود على الجهاز.');
+            : 'ملف الكتاب مش موجود على الجهاز.', 7000);
         return;
     }
     state.reading = book;
