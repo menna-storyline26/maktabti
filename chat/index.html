@@ -2620,11 +2620,11 @@ body:has(.login-page) .chat-launch { display: none; }
         if (card.notes) return { text: `الملاحظات اللي حفظتيها عندك عن «${card.title}»:\n${card.notes}\n\nلو السؤال عن تفصيلة مش موجودة في ملاحظاتك، معنديش مصدر تاني أأكدها منه.` };
         const q = cardNorm(question);
         const fields = [
-            [/المولف|الكاتبه|الكاتب|مين كتب|تاليف/, card.author, 'المؤلف'],
-            [/الناشر|دار النشر/, card.publisher, 'الناشر'],
-            [/سنه النشر|اتنشر امتي|سنه كام|صدرت امتي/, card.year, 'سنة النشر'],
-            [/سلسله|الجزء الكام|جزء كام/, card.series, 'السلسلة'],
-            [/isbn|الترقيم|الرقم الدولي/, card.isbn, 'ISBN'],
+            [/مولف|كاتب|مين كتب|تاليف|صاحب الكتاب/, card.author, 'المؤلف'],
+            [/ناشر|دار النشر/, card.publisher, 'الناشر'],
+            [/سنه|اتنشر|اتنشرت|صدر|صدرت|امتي نزل/, card.year, 'سنة النشر'],
+            [/سلسل|جزء/, card.series, 'السلسلة'],
+            [/isbn|ترقيم|الرقم الدولي/, card.isbn, 'ISBN'],
         ];
         const requested = fields.filter(([pattern]) => pattern.test(q));
         const overview = /رايك|كلمني|احكيلي|ملخص|نبذه|عن ايه|بتتكلم عن|حكايه|ايه قص/.test(q)
