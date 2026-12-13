@@ -2750,7 +2750,7 @@ body:has(.login-page) .chat-launch { display: none; }
         });
         if (response.status === 401) { googleCredential = ''; syncMode(); throw Error('sign_in'); }
         if (response.status === 429) throw Error('limit');
-        if (!response.ok) throw Error('unavailable');
+        if (!response.ok) throw Error('http_' + response.status);
         const { answer } = await response.json();
         if (!answer || typeof answer !== 'string') throw Error('unavailable');
         return answer;
@@ -2931,7 +2931,8 @@ body:has(.login-page) .chat-launch { display: none; }
                     answer.text = response;
                     answer.teach = /مش عارف|مش متأكد|معنديش/.test(response);
                 } catch (err) {
-                    answer.text = (err.message === 'limit' ? 'الشات العام وصل لحد الاستخدام دلوقتي.' : 'الشات العام مش متاح دلوقتي.') + ' تقدري تستخدمي بطاقات الكتب أو تضيفي بطاقة جديدة.';
+                    const code = /^http_\d+$/.test(err.message) ? ` (${err.message.slice(5)})` : '';
+                    answer.text = (err.message === 'limit' ? 'الشات العام وصل لحد الاستخدام دلوقتي.' : `الشات العام مش متاح دلوقتي${code}.`) + ' تقدري تستخدمي بطاقات الكتب أو تضيفي بطاقة جديدة.';
                 }
             } else if (chatMode === 'general' && CHAT_ENDPOINT) {
                 answer.text += ' ولو عايزة تستخدمي الشات العام، ادخلي بجوجل من تحت.';
