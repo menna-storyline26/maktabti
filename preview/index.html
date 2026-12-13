@@ -1632,7 +1632,7 @@ function addDialogHTML() {
         <input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
         <span class="drop-icon">${ICON.book}</span>
         <span class="drop-title">اختاري ملف الكتاب (PDF)</span>
-        <span class="drop-sub">الملف بيفضل على جهازك، مش بيترفع لأي مكان.</span>
+        <span class="drop-sub">الملف بيفضل على جهازك، وبيترفع لحسابك في جوجل بس لو فعّلتي المزامنة.</span>
     </label>
     <div class="form" id="book-form" hidden>
         <label class="field"><span>اسم الكتاب</span><input id="f-title" type="text"></label>
@@ -2630,20 +2630,21 @@ body:has(.login-page) .chat-launch { display: none; }
     function uploadBlob(bookId, blob, existing) {
         return new Promise((resolve, reject) => {
             const xhr = new XMLHttpRequest();
+            let body;
             if (existing) {
                 xhr.open('PATCH', `https://www.googleapis.com/upload/drive/v3/files/${existing.id}?uploadType=media`);
+                body = blob;
                 xhr.setRequestHeader('Content-Type', blob.type || 'application/pdf');
-                xhr.send(blob);
             } else {
                 const boundary = 'maktabti-file-boundary';
                 xhr.open('POST', 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart');
-                xhr.send(new Blob([
+                body = new Blob([
                     `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
                     JSON.stringify({ name: fileCloudName(bookId), parents: ['appDataFolder'] }),
                     `\r\n--${boundary}\r\nContent-Type: ${blob.type || 'application/pdf'}\r\n\r\n`,
                     blob,
                     `\r\n--${boundary}--`,
-                ], { type: `multipart/related; boundary=${boundary}` }));
+                ], { type: `multipart/related; boundary=${boundary}` });
             }
             xhr.setRequestHeader('Authorization', `Bearer ${token}`);
             xhr.upload.onprogress = event => {
@@ -2656,6 +2657,7 @@ body:has(.login-page) .chat-launch { display: none; }
             xhr.onerror = () => reject(new Error('upload_network'));
             xhr.ontimeout = () => reject(new Error('upload_timeout'));
             xhr.timeout = 180000;
+            xhr.send(body);
         });
     }
 
