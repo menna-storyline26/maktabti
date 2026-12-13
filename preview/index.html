@@ -2467,7 +2467,10 @@ body:has(.login-page) .chat-launch { display: none; }
     }
 
     function redirectUri() {
-        return location.origin + location.pathname;
+        // Always the folder URL, so /x/, /x/index.html and /x/index.html?y=1 all match the
+        // registered redirect URI (https://<host>/<folder>/).
+        const path = location.pathname.replace(/index\.html?$/i, '');
+        return location.origin + path;
     }
 
     function readAuth() {
