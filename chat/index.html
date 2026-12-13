@@ -407,6 +407,7 @@ button { font-family: inherit; }
 
 .btn--primary:hover { background: var(--accent-ink); }
 .btn--soft { background: var(--accent-soft); color: var(--accent-ink); }
+.btn--attach.is-urgent { box-shadow: 0 0 0 3px rgba(176, 82, 60, 0.45); }
 .btn--ghost { background: transparent; color: var(--ink-2); border-color: var(--line); }
 .btn--wide { width: 100%; margin-top: 14px; }
 
@@ -1536,6 +1537,7 @@ function bookHTML(book) {
                     ${book.status === 'finished' && book.finishedAt ? `<span class="book-pages">خلصته ${dayLabel(book.finishedAt)}</span>` : ''}
                 </div>
                 <button class="btn btn--primary btn--wide" data-action="read">افتحي الكتاب · صفحة ${book.current || 1}</button>
+                <button class="btn btn--soft btn--wide btn--attach" data-action="attach-file" data-id="${book.id}">ارفعي ملف الكتاب (PDF)</button>
             </div>
         </section>
 
@@ -1763,6 +1765,51 @@ async function handleFile(file) {
     }
 }
 
+function freshFileInput() {
+    const old = document.getElementById('file-input');
+    const fresh = old.cloneNode(true);
+    fresh.value = '';
+    old.replaceWith(fresh);
+    return fresh;
+}
+
+async function handleAttachFile(file, bookId) {
+    const book = bookById(bookId);
+    if (!book) return;
+    if (!file) return;
+    if (!/pdf$/i.test(file.name) && file.type !== 'application/pdf') {
+        toast('الملف لازم يكون PDF.', 4000);
+        return;
+    }
+    toast('بجهّز ملف الكتاب…', 20000);
+    try {
+        const buffer = await file.arrayBuffer();
+        const doc = await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise;
+        const pages = doc.numPages;
+        const cover = book.cover || await renderCover(doc);
+        try { doc.destroy(); } catch (err) { /* ignore */ }
+        const named = new File([file], `book-${bookId}.pdf`, { type: 'application/pdf' });
+        await put('files', { id: bookId, blob: named });
+        if (pages && pages !== book.pages) book.pages = pages;
+        if (cover) book.cover = cover;
+        await saveBook(book);
+        render();
+        toast('الملف اتحفظ على الجهاز ✓', 4000);
+        if (typeof window.__maktabtiUploadFile === 'function') {
+            window.__maktabtiUploadFile(book).then(result => {
+                if (result === 'uploaded') toast('الملف اترفع على حسابك ✓', 4000);
+                else if (result === 'same') toast('الملف موجود في حسابك بالفعل ✓', 4000);
+                else if (result === 'cloud_newer') toast('اتحفظ على الجهاز. في نسخة أحدث في حسابك.', 5000);
+                else toast('اتحفظ على الجهاز. الرفع هيكمل لما النت يرجع.', 6000);
+            }).catch(() => toast('اتحفظ على الجهاز. الرفع هيكمل لما النت يرجع.', 6000));
+        }
+        await openReader(bookId, 1);
+    } catch (err) {
+        console.error(err);
+        toast('مقدرتش أفتح الملف ده. جرّبي ملف PDF تاني.', 5000);
+    }
+}
+
 function cleanTitle(value) {
     const title = String(value || '').trim();
     if (!title) return '';
@@ -1831,19 +1878,36 @@ async function openReader(bookId, page) {
     const book = bookById(bookId);
     if (!book) return;
     let record = await getOne('files', bookId);
+    let fetchError = null;
     if ((!record || !record.blob) && typeof window.__maktabtiFetchFile === 'function') {
         try {
             record = { blob: await window.__maktabtiFetchFile(bookId) };
         } catch (err) {
-            console.warn('file fetch:', err && err.message);
+            fetchError = (err && err.message) || 'download_failed';
+            console.warn('file fetch:', fetchError);
         }
         record = record && record.blob ? await getOne('files', bookId) : record;
     }
     if (!record || !record.blob) {
         const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-        toast(offline
-            ? 'الكتاب ده لسه مش متخزن على الجهاز. أول ما النت يرجع، افتحيه مرة واحدة وهيتحفظ ويتفتح بعدها أوفلاين.'
-            : 'ملف الكتاب مش موجود على الجهاز.', 7000);
+        if (offline) {
+            toast('الكتاب ده لسه مش متخزن على الجهاز. أول ما النت يرجع، افتحيه مرة واحدة وهيتحفظ ويتفتح بعدها أوفلاين.', 7000);
+            return;
+        }
+        if (fetchError === 'no_cloud_file') {
+            toast('ملف الكتاب ده مش موجود في حسابك ولا على الجهاز. اضغطي «ارفعي ملف الكتاب» تحت وهيتحفظ على الجهاز وعلى حسابك.', 9000);
+            const attach = document.querySelector('[data-action="attach-file"]');
+            if (attach) {
+                attach.classList.add('is-urgent');
+                attach.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            }
+            return;
+        }
+        if (fetchError) {
+            toast('مش قادر أنزّل الملف دلوقتي. جرّبي تاني بعد شوية.', 6000);
+            return;
+        }
+        toast('ملف الكتاب مش موجود على الجهاز.', 5000);
         return;
     }
     state.reading = book;
@@ -1942,8 +2006,15 @@ document.addEventListener('click', async event => {
     if (action === 'add') {
         pending = null;
         openDialog(addDialogHTML());
-        const input = document.getElementById('file-input');
-        input.addEventListener('change', () => handleFile(input.files[0]));
+        const input = freshFileInput();
+        input.onchange = () => handleFile(input.files[0]);
+        return;
+    }
+    if (action === 'attach-file') {
+        const id = target.dataset.id || state.openId;
+        const input = freshFileInput();
+        input.onchange = () => handleAttachFile(input.files[0], id);
+        input.click();
         return;
     }
     if (action === 'close-dialog') return closeDialog();
@@ -2921,6 +2992,7 @@ body:has(.login-page) .chat-launch { display: none; }
     }
 
     window.__maktabtiFetchFile = downloadBookFile;
+    window.__maktabtiUploadFile = uploadBookFile;
 
     /* ---------------- sync ---------------- */
     function signature(books) {
@@ -3387,7 +3459,7 @@ body:has(.login-page) .chat-launch { display: none; }
 (function () {
     'use strict';
 
-    const BUILD_TAG = 'v14';
+    const BUILD_TAG = 'v15';
     const CHAT_ENDPOINT = 'https://lib-proxy.maktabti-reading.workers.dev/chat';
     const CHAT_GOOGLE_CLIENT_ID = '507265551325-vc4ib12qjd61ujgsr9uqav3fjc5dp84s.apps.googleusercontent.com';
     let googleCredential = (window.MaktabtiAuth && window.MaktabtiAuth.token()) || '';
