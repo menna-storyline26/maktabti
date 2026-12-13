@@ -3083,11 +3083,12 @@ body:has(.login-page) .chat-launch { display: none; }
 
     function scheduleSave() {
         if (!token) return;
+        savedTick();
         clearTimeout(saveTimer);
         saveTimer = setTimeout(async () => {
             if (syncing) { scheduleSave(); return; }
-            try { await syncNow(); savedTick(); } catch (err) { /* quiet */ }
-        }, 450);
+            try { await syncNow(); } catch (err) { /* quiet */ }
+        }, 400);
     }
 
     function sessionBanner() {
