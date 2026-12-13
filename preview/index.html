@@ -1794,7 +1794,15 @@ const reader = () => document.getElementById('reader');
 async function openReader(bookId, page) {
     const book = bookById(bookId);
     if (!book) return;
-    const record = await getOne('files', bookId);
+    let record = await getOne('files', bookId);
+    if ((!record || !record.blob) && typeof window.__maktabtiFetchFile === 'function') {
+        try {
+            record = { blob: await window.__maktabtiFetchFile(bookId) };
+        } catch (err) {
+            console.warn('file fetch:', err && err.message);
+        }
+        record = record && record.blob ? await getOne('files', bookId) : record;
+    }
     if (!record || !record.blob) {
         toast('ملف الكتاب مش موجود على الجهاز.');
         return;
@@ -2406,6 +2414,8 @@ body:has(.login-page) .chat-launch { display: none; }
 .sync-restore { margin-top: 10px; }
 .sync-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .sync-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+.sync-pill { position: fixed; inset-inline: 0; bottom: calc(22px + env(safe-area-inset-bottom)); margin: 0 auto; width: fit-content; max-width: 82vw; padding: 11px 18px; border-radius: 999px; background: rgba(43, 35, 32, 0.92); color: #fff; font-size: 13px; line-height: 1.5; text-align: center; z-index: 70; box-shadow: 0 16px 30px -18px rgba(0,0,0,.6); }
+.sync-pill[hidden] { display: none; }
 </style>
 <script id="sync-app">
 /* ============================================================
@@ -2421,6 +2431,8 @@ body:has(.login-page) .chat-launch { display: none; }
     const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
     const FILE_NAME = 'maktabti-library.json';
     const STATE_KEY = 'sync-state';
+    const FILE_PREFIX = 'book-';
+    const LARGE_FILE = 40 * 1024 * 1024;
     const DB_NAME = 'maktabti';
 
     let token = '';
@@ -2574,6 +2586,121 @@ body:has(.login-page) .chat-launch { display: none; }
         if (!res.ok) throw new Error(`upload_${res.status}`);
     }
 
+    /* ---------------- files (PDF) ---------------- */
+    const fileCloudName = id => `${FILE_PREFIX}${id}.pdf`;
+
+    function pill() {
+        let el = document.getElementById('sync-pill');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'sync-pill';
+            el.className = 'sync-pill';
+            el.hidden = true;
+            document.body.appendChild(el);
+        }
+        return el;
+    }
+
+    function pillShow(text, ratio) {
+        const el = pill();
+        el.hidden = false;
+        const pct = typeof ratio === 'number' && ratio >= 0 ? ` ${Math.round(ratio * 100)}%` : '';
+        el.textContent = `${text}${pct}`;
+    }
+
+    function pillHide() {
+        const el = pill();
+        el.hidden = true;
+        el.textContent = '';
+    }
+
+    async function cloudFile(name) {
+        const query = encodeURIComponent(`name='${name}' and trashed=false`);
+        const res = await drive(`/files?spaces=appDataFolder&q=${query}&fields=files(id,name,size,modifiedTime)`);
+        const data = await res.json();
+        return ((data.files || [])[0]) || null;
+    }
+
+    const localFile = id => withStore('files', 'readonly', store => {
+        const box = { value: null };
+        store.get(id).onsuccess = event => { box.value = event.target.result || null; };
+        return box;
+    }).then(box => box.value);
+
+    function uploadBlob(bookId, blob, existing) {
+        return new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            if (existing) {
+                xhr.open('PATCH', `https://www.googleapis.com/upload/drive/v3/files/${existing.id}?uploadType=media`);
+                xhr.setRequestHeader('Content-Type', blob.type || 'application/pdf');
+                xhr.send(blob);
+            } else {
+                const boundary = 'maktabti-file-boundary';
+                xhr.open('POST', 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart');
+                xhr.send(new Blob([
+                    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
+                    JSON.stringify({ name: fileCloudName(bookId), parents: ['appDataFolder'] }),
+                    `\r\n--${boundary}\r\nContent-Type: ${blob.type || 'application/pdf'}\r\n\r\n`,
+                    blob,
+                    `\r\n--${boundary}--`,
+                ], { type: `multipart/related; boundary=${boundary}` }));
+            }
+            xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            xhr.upload.onprogress = event => {
+                if (event.lengthComputable) pillShow('برفع ملف الكتاب…', event.loaded / event.total);
+            };
+            xhr.onload = () => {
+                if (xhr.status >= 200 && xhr.status < 300) resolve(true);
+                else reject(new Error(`upload_${xhr.status}`));
+            };
+            xhr.onerror = () => reject(new Error('upload_network'));
+            xhr.ontimeout = () => reject(new Error('upload_timeout'));
+            xhr.timeout = 180000;
+        });
+    }
+
+    async function uploadBookFile(book) {
+        const record = await localFile(book.id);
+        if (!record || !record.blob) return 'no_local_file';
+        const existing = await cloudFile(fileCloudName(book.id));
+        if (existing) {
+            const cloudTime = Date.parse(existing.modifiedTime || 0) || 0;
+            const localTime = Number(book.lastReadAt) || Number(book.addedAt) || 0;
+            const sameSize = Number(existing.size) === record.blob.size;
+            if (sameSize) return 'same';
+            if (cloudTime > localTime) return 'cloud_newer';
+        }
+        await uploadBlob(book.id, record.blob, existing);
+        return 'uploaded';
+    }
+
+    async function downloadBookFile(bookId) {
+        await getToken();
+        pillShow('بجيب ملف الكتاب…');
+        const file = await cloudFile(fileCloudName(bookId));
+        if (!file) { pillHide(); throw new Error('no_cloud_file'); }
+        const blob = await new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', `https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`);
+            xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            xhr.responseType = 'blob';
+            xhr.onprogress = event => {
+                if (event.lengthComputable) pillShow('بجيب ملف الكتاب…', event.loaded / event.total);
+            };
+            xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve(xhr.response) : reject(new Error(`download_${xhr.status}`)));
+            xhr.onerror = () => reject(new Error('download_network'));
+            xhr.timeout = 180000;
+            xhr.ontimeout = () => reject(new Error('download_timeout'));
+            xhr.send();
+        });
+        const named = new File([blob], fileCloudName(bookId), { type: blob.type || 'application/pdf' });
+        await putAll('files', [{ id: bookId, blob: named }]);
+        pillHide();
+        return named;
+    }
+
+    window.__maktabtiFetchFile = downloadBookFile;
+
     /* ---------------- Google sign-in ---------------- */
     function loadGis() {
         if (window.google && window.google.accounts && window.google.accounts.oauth2) return Promise.resolve();
@@ -2659,7 +2786,21 @@ body:has(.login-page) .chat-launch { display: none; }
             books: mergedBooks,
             settings: mergedSettings,
         }, file);
-        return { before: localBooks.length, after: mergedBooks.length, added: mergedBooks.length - localBooks.length, skipped };
+        let uploaded = 0;
+        const failed = [];
+        for (const book of mergedBooks) {
+            const record = await localFile(book.id);
+            if (!record || !record.blob) continue;
+            try {
+                pillShow(`برفع ملفات الكتب… (${uploaded + 1}/${mergedBooks.length})`);
+                const result = await uploadBookFile(book);
+                if (result === 'uploaded') uploaded += 1;
+            } catch (err) {
+                failed.push(book.title);
+            }
+        }
+        pillHide();
+        return { before: localBooks.length, after: mergedBooks.length, added: mergedBooks.length - localBooks.length, skipped, uploaded, failed };
     }
 
     async function orphanFiles() {
@@ -2728,7 +2869,9 @@ body:has(.login-page) .chat-launch { display: none; }
                     } else if (button.dataset.sync === 'link') {
                         say('بفتح تسجيل الدخول بجوجل…');
                         const result = await sync();
-                        say(`عندك ${result.before} كتاب — بعد المزامنة ${result.after}${result.added ? ` (+${result.added})` : ''}. هعمل تحديث للصفحة.`);
+                        const files = result.uploaded ? ` ورفعت ${result.uploaded} ملف.` : '';
+                        const failed = result.failed && result.failed.length ? ` مقدرتش أرفع: ${result.failed.join('، ')}.` : '';
+                        say(`عندك ${result.before} كتاب — بعد المزامنة ${result.after}${result.added ? ` (+${result.added})` : ''}.${files}${failed} هعمل تحديث للصفحة.`);
                         setTimeout(() => location.reload(), 1400);
                     } else {
                         const list = await orphanFiles();
