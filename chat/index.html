@@ -2455,19 +2455,29 @@ body:has(.login-page) .chat-launch { display: none; }
 .sync-confirm-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .sync-btn-danger { background: var(--accent) !important; color: #fff !important; border-color: var(--accent) !important; }
 .sync-btn-danger:hover { filter: brightness(1.05); }
+
+/* ---- بانر تجديد الجلسة ---- */
+.sync-banner { position: fixed; inset-inline: 12px; top: 12px; z-index: 92; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 14px 30px -22px rgba(43,35,32,.8); font-size: 12.5px; color: var(--ink-2); }
+.sync-banner span { flex: 1; }
+.sync-banner-btn { border: 0; border-radius: 999px; padding: 6px 12px; background: var(--accent); color: #fff; font: inherit; font-size: 12px; cursor: pointer; }
+.sync-banner-x { border: 0; background: none; color: var(--ink-3); font-size: 18px; line-height: 1; cursor: pointer; }
 </style>
 <script id="auth-app">
 /* ============================================================
    تسجيل الدخول بجوجل — تحويل كامل للصفحة (مفيش نوافذ منبثقة)
-   Brave وSafari بيمنعوا الـpopups، فبنستخدم redirect:
-   دوسة → صفحة جوجل → رجوع للتطبيق بالتوكن في الـhash.
+   - أول دخول: تحويل لصفحة جوجل واختيار الحساب.
+   - بعد كده: الجلسة محفوظة على الجهاز، والتوكن بيتجدد لوحده
+     بتحويل صامت (prompt=none) قبل ما يخلص، من غير أي شاشة.
+   - لو جوجل رفضت الصامت (جلسة جوجل اتقفلت) بنعرض بانر صغير بس.
    ============================================================ */
 (function () {
     'use strict';
 
-    const AUTH_KEY = 'maktabti-auth';
+    const SESSION_KEY = 'maktabti-session';
     const PENDING_KEY = 'maktabti-pending';
+    const SILENT_KEY = 'maktabti-silent-at';
     const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+    const SILENT_STATE = 'refresh';
 
     function clientId() {
         const meta = document.querySelector('meta[name="maktabti-client-id"]');
@@ -2481,20 +2491,49 @@ body:has(.login-page) .chat-launch { display: none; }
         return location.origin + path;
     }
 
-    function readAuth() {
+    function readStore() {
         try {
-            const raw = sessionStorage.getItem(AUTH_KEY);
-            const parsed = raw ? JSON.parse(raw) : null;
-            if (!parsed || !parsed.accessToken) return null;
-            if (parsed.expiresAt && parsed.expiresAt < Date.now()) return null;
-            return parsed;
-        } catch (err) {
-            return null;
-        }
+            const raw = localStorage.getItem(SESSION_KEY);
+            return raw ? JSON.parse(raw) : null;
+        } catch (err) { return null; }
+    }
+
+    function writeStore(patch) {
+        const next = { ...(readStore() || {}), ...patch };
+        try { localStorage.setItem(SESSION_KEY, JSON.stringify(next)); } catch (err) { /* ignore */ }
+        return next;
+    }
+
+    function readAuth() {
+        const store = readStore();
+        if (!store || !store.accessToken) return null;
+        if (store.expiresAt && store.expiresAt < Date.now()) return null;
+        return store;
     }
 
     function clearAuth() {
-        try { sessionStorage.removeItem(AUTH_KEY); } catch (err) { /* ignore */ }
+        try { localStorage.removeItem(SESSION_KEY); } catch (err) { /* ignore */ }
+    }
+
+    function hasSession() {
+        const store = readStore();
+        return !!(store && (store.email || store.seen));
+    }
+
+    function email() {
+        const store = readStore();
+        return (store && store.email) || '';
+    }
+
+    async function learnEmail(accessToken) {
+        try {
+            const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                headers: { Authorization: `Bearer ${accessToken}` },
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data && data.email) writeStore({ email: data.email });
+        } catch (err) { /* ignore */ }
     }
 
     function consumeHash() {
@@ -2507,27 +2546,51 @@ body:has(.login-page) .chat-launch { display: none; }
         if (!accessToken && !error) return null;
         try { history.replaceState(null, '', location.pathname + location.search); } catch (err) { /* ignore */ }
         if (error) {
-            clearAuth();
-            return { error };
+            if (state === SILENT_STATE) writeStore({ accessToken: '', expiresAt: 0, seen: true });
+            else clearAuth();
+            return { error, state };
         }
         const expiresIn = Number(params.get('expires_in') || 3599);
-        const auth = { accessToken, expiresAt: Date.now() + Math.max(60, expiresIn - 60) * 1000, state };
-        try { sessionStorage.setItem(AUTH_KEY, JSON.stringify(auth)); } catch (err) { /* ignore */ }
-        return auth;
+        const auth = writeStore({
+            accessToken,
+            expiresAt: Date.now() + Math.max(60, expiresIn - 120) * 1000,
+            seen: true,
+            at: Date.now(),
+        });
+        learnEmail(accessToken);
+        try { sessionStorage.removeItem(SILENT_KEY); } catch (err) { /* ignore */ }
+        return { ...auth, state };
     }
 
-    function signIn(action) {
-        try { sessionStorage.setItem(PENDING_KEY, action || 'sync'); } catch (err) { /* ignore */ }
+    function authorizeUrl(state, prompt, hint) {
         const params = new URLSearchParams({
             client_id: clientId(),
             redirect_uri: redirectUri(),
             response_type: 'token',
             scope: `openid email profile ${DRIVE_SCOPE}`,
             include_granted_scopes: 'true',
-            prompt: 'select_account',
-            state: action || 'sync',
+            prompt,
+            state,
         });
-        location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+        if (hint) params.set('login_hint', hint);
+        return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+    }
+
+    function signIn(action) {
+        try { sessionStorage.setItem(PENDING_KEY, action || 'sync'); } catch (err) { /* ignore */ }
+        location.assign(authorizeUrl(action || 'sync', 'select_account', email() || ''));
+    }
+
+    // تحويل صامت: جوجل بترجع توكن جديد على طول لو جلسة جوجل لسه مفتوحة.
+    async function ensureFresh() {
+        if (readAuth()) return 'fresh';
+        if (!hasSession()) return 'none';
+        let last = 0;
+        try { last = Number(sessionStorage.getItem(SILENT_KEY) || 0); } catch (err) { /* ignore */ }
+        if (last && Date.now() - last < 20000) return 'failed';
+        try { sessionStorage.setItem(SILENT_KEY, String(Date.now())); } catch (err) { /* ignore */ }
+        location.assign(authorizeUrl(SILENT_STATE, 'none', email() || ''));
+        return 'redirecting';
     }
 
     function pending() {
@@ -2549,10 +2612,13 @@ body:has(.login-page) .chat-launch { display: none; }
         clientId,
         redirectUri,
         signIn,
+        ensureFresh,
         pending,
         clearPending,
         token,
         clearAuth,
+        email,
+        hasSession,
         returned,
         hasToken: () => !!token(),
     };
@@ -3001,6 +3067,27 @@ body:has(.login-page) .chat-launch { display: none; }
         return books.length;
     }
 
+    function sessionBanner() {
+        if (document.querySelector('.sync-banner')) return;
+        const el = document.createElement('div');
+        el.className = 'sync-banner';
+        const text = document.createElement('span');
+        text.textContent = 'محتاجة تسجيل دخول تاني عشان المزامنة.';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'sync-banner-btn';
+        btn.textContent = 'سجّلي دخول';
+        btn.addEventListener('click', () => { if (window.MaktabtiAuth) window.MaktabtiAuth.signIn('sync'); });
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'sync-banner-x';
+        close.setAttribute('aria-label', 'إغلاق');
+        close.textContent = '×';
+        close.addEventListener('click', () => el.remove());
+        el.append(text, btn, close);
+        document.body.appendChild(el);
+    }
+
     /* ---------------- UI: settings ---------------- */
     function settingsSheet() {
         if (settingsEl) { settingsEl.remove(); settingsEl = null; }
@@ -3154,10 +3241,18 @@ body:has(.login-page) .chat-launch { display: none; }
         if (await freshOnce()) { location.replace(location.pathname + location.search); return; }
         const module = window.MaktabtiAuth;
         const returned = module && module.returned;
-        const signed = !!(module && module.hasToken());
+        let signed = !!(module && module.hasToken());
+        if (!signed && module && module.hasSession && module.hasSession()) {
+            // كان في جلسة قبل كده: بنجدد التوكن بصمت بدل ما نطلب دخول تاني.
+            const outcome = await module.ensureFresh();
+            if (outcome === 'redirecting') return;
+            signed = !!(module && module.hasToken());
+            if (!signed) { sessionBanner(); mountGear(); scheduleBackgroundSync(); return; }
+        }
         if (signed) {
             mountGear();
-            if (returned && !returned.error) {
+            const silentReturn = !!(returned && returned.state === 'refresh');
+            if (returned && !returned.error && !silentReturn) {
                 const screen = firstRunScreen();
                 module.clearPending();
                 syncNow({ onProgress: screen.update })
@@ -3508,6 +3603,11 @@ body:has(.login-page) .chat-launch { display: none; }
         button.innerHTML = `${ICONS.bot}<span class="chat-launch-label">رفيق المعرفة</span>`;
         button.addEventListener('click', openPanel);
         document.body.appendChild(button);
+    }
+
+    function liveCredential() {
+        if (window.MaktabtiAuth && window.MaktabtiAuth.hasToken()) googleCredential = window.MaktabtiAuth.token();
+        return googleCredential;
     }
 
     function mountSignIn() {
