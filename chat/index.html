@@ -1153,8 +1153,9 @@ async function store(name, mode, run) {
 }
 
 const getAll = name => store(name, 'readonly', s => s.getAll());
-const put = (name, value) => store(name, 'readwrite', s => s.put(value));
-const remove = (name, key) => store(name, 'readwrite', s => s.delete(key));
+const notifyChanged = () => { try { window.dispatchEvent(new Event('maktabti:changed')); } catch (err) { /* ignore */ } };
+const put = (name, value) => store(name, 'readwrite', s => s.put(value)).then(out => { notifyChanged(); return out; });
+const remove = (name, key) => store(name, 'readwrite', s => s.delete(key)).then(out => { notifyChanged(); return out; });
 const getOne = (name, key) => new Promise(async (resolve, reject) => {
     const d = await db();
     const t = d.transaction(name, 'readonly');
@@ -1633,7 +1634,7 @@ function addDialogHTML() {
         <input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
         <span class="drop-icon">${ICON.book}</span>
         <span class="drop-title">اختاري ملف الكتاب (PDF)</span>
-        <span class="drop-sub">الملف بيفضل على جهازك، وبيترفع لحسابك في جوجل بس لو فعّلتي المزامنة.</span>
+        <span class="drop-sub">الملف بيتحفظ على جهازك.</span>
     </label>
     <div class="form" id="book-form" hidden>
         <label class="field"><span>اسم الكتاب</span><input id="f-title" type="text"></label>
@@ -2461,6 +2462,10 @@ body:has(.login-page) .chat-launch { display: none; }
 .sync-banner span { flex: 1; }
 .sync-banner-btn { border: 0; border-radius: 999px; padding: 6px 12px; background: var(--accent); color: #fff; font: inherit; font-size: 12px; cursor: pointer; }
 .sync-banner-x { border: 0; background: none; color: var(--ink-3); font-size: 18px; line-height: 1; cursor: pointer; }
+
+/* ---- محفوظ ✓ ---- */
+.sync-saved { position: fixed; inset-inline: 0; bottom: 14px; margin: 0 auto; width: fit-content; padding: 5px 12px; border-radius: 999px; background: rgba(109,125,80,.14); color: var(--olive); font-size: 11.5px; opacity: 0; transform: translateY(6px); transition: opacity .25s ease, transform .25s ease; pointer-events: none; z-index: 88; }
+.sync-saved.is-on { opacity: 1; transform: translateY(0); }
 </style>
 <script id="auth-app">
 /* ============================================================
@@ -3067,6 +3072,31 @@ body:has(.login-page) .chat-launch { display: none; }
         return books.length;
     }
 
+    let saveTimer = null;
+
+    function savedTick() {
+        let el = document.getElementById('sync-saved');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'sync-saved';
+            el.className = 'sync-saved';
+            el.textContent = 'محفوظ ✓';
+            document.body.appendChild(el);
+        }
+        el.classList.add('is-on');
+        clearTimeout(el._timer);
+        el._timer = setTimeout(() => el.classList.remove('is-on'), 1600);
+    }
+
+    function scheduleSave() {
+        if (!token) return;
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(async () => {
+            if (syncing) { scheduleSave(); return; }
+            try { await syncNow(); savedTick(); } catch (err) { /* quiet */ }
+        }, 450);
+    }
+
     function sessionBanner() {
         if (document.querySelector('.sync-banner')) return;
         const el = document.createElement('div');
@@ -3179,6 +3209,7 @@ body:has(.login-page) .chat-launch { display: none; }
 
     function mountGear() {
         if (document.getElementById('sync-gear')) return;
+        window.addEventListener('maktabti:changed', scheduleSave);
         const app = document.getElementById('app');
         if (!app) return;
         const host = app.querySelector('.topbar-side') || app.querySelector('.topbar') || app;
@@ -3299,7 +3330,7 @@ body:has(.login-page) .chat-launch { display: none; }
 (function () {
     'use strict';
 
-    const BUILD_TAG = 'v8';
+    const BUILD_TAG = 'v9';
     const CHAT_ENDPOINT = 'https://lib-proxy.maktabti-reading.workers.dev/chat';
     const CHAT_GOOGLE_CLIENT_ID = '507265551325-vc4ib12qjd61ujgsr9uqav3fjc5dp84s.apps.googleusercontent.com';
     let googleCredential = (window.MaktabtiAuth && window.MaktabtiAuth.token()) || '';
@@ -3681,7 +3712,7 @@ body:has(.login-page) .chat-launch { display: none; }
                 </div>` : ''}
                 <div class="chat-body" id="chat-body"></div>
                 <div class="chat-chips chat-suggestions">${SUGGESTIONS.map(s => `<button class="chat-chip" type="button" data-say="${s}">${s}</button>`).join('')}</div>
-                <p class="chat-privacy" hidden>لو بعتّي سؤال عام، نص السؤال هيمر بـCloudflare ومزوّد الشات. ما تكتبيش بيانات شخصية. الأسئلة عن رفّك والبطاقات بتفضل على جهازك.</p>
+                <p class="chat-privacy" hidden>الأسئلة العامة بتتبعت للخدمة. أسئلة رفّك بتفضل على جهازك.</p>
                 <div class="chat-sign-in"></div>
                 <form class="chat-compose">
                     <textarea class="chat-input" rows="1" placeholder="اكتبي سؤالك عن مكتبتك…" aria-label="رسالتك"></textarea>
