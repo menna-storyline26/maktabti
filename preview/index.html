@@ -2391,7 +2391,407 @@ body:has(.login-page) .chat-launch { display: none; }
 .chat-modes [aria-pressed="true"] { border-color: var(--olive); color: var(--ink); background: var(--olive-soft); }
 .chat-suggestions[hidden], .chat-privacy[hidden] { display: none; }
 .chat-privacy { margin: .3rem 1rem; font-size: .8em; color: var(--ink-2); }
+
+/* ---- النسخ والمزامنة ---- */
+.sync-card { margin: 28px 0 8px; padding: 18px 18px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow-1); }
+.sync-card h2 { font-family: var(--font-display); font-size: 19px; margin: 0 0 6px; color: var(--ink); }
+.sync-note { margin: 0 0 12px; font-size: 13px; line-height: 1.7; color: var(--ink-2); }
+.sync-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sync-btn { border: 1px solid var(--line); background: var(--paper-2); color: var(--ink); font: inherit; font-size: 13px; padding: 9px 14px; border-radius: 999px; cursor: pointer; }
+.sync-btn:hover { border-color: var(--olive); color: var(--olive); }
+.sync-btn:disabled { opacity: .5; cursor: default; }
+.sync-btn--primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.sync-btn--primary:hover { color: #fff; filter: brightness(1.05); }
+.sync-status { margin: 10px 0 0; font-size: 12.5px; color: var(--ink-2); min-height: 1.2em; }
+.sync-restore { margin-top: 10px; }
+.sync-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sync-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
 </style>
+<script id="sync-app">
+/* ============================================================
+   النسخ الاحتياطي والمزامنة — Google Drive (appDataFolder)
+   - نسخة احتياطية على الجهاز: ملف JSON فيه الرف والتقدّم والاقتباسات.
+   - مزامنة اتحاد بس: مفيش حذف بينتقل بين الأجهزة، والحذف محلي بس.
+   - مفيش أي مفتاح في الصفحة: التوكن بييجي من تسجيل الدخول بجوجل وقت الطلب.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    const CLIENT_ID = '507265551325-vc4ib12qjd61ujgsr9uqav3fjc5dp84s.apps.googleusercontent.com';
+    const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+    const FILE_NAME = 'maktabti-library.json';
+    const STATE_KEY = 'sync-state';
+    const DB_NAME = 'maktabti';
+
+    let token = '';
+    let busy = false;
+
+    /* ---------------- IndexedDB ---------------- */
+    function openDb() {
+        return new Promise((resolve, reject) => {
+            const req = indexedDB.open(DB_NAME, 1);
+            req.onupgradeneeded = () => {
+                const d = req.result;
+                if (!d.objectStoreNames.contains('books')) d.createObjectStore('books', { keyPath: 'id' });
+                if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'id' });
+                if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'key' });
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function withStore(name, mode, run) {
+        const d = await openDb();
+        try {
+            return await new Promise((resolve, reject) => {
+                const tx = d.transaction(name, mode);
+                const store = tx.objectStore(name);
+                let out;
+                try { out = run(store); } catch (err) { reject(err); return; }
+                tx.oncomplete = () => resolve(out);
+                tx.onerror = () => reject(tx.error);
+                tx.onabort = () => reject(tx.error);
+            });
+        } finally {
+            try { d.close(); } catch (err) { /* ignore */ }
+        }
+    }
+
+    const all = name => withStore(name, 'readonly', store => {
+        const box = { value: [] };
+        store.getAll().onsuccess = event => { box.value = event.target.result || []; };
+        return box;
+    }).then(box => box.value || []);
+
+    const putAll = (name, rows) => withStore(name, 'readwrite', store => {
+        rows.forEach(row => store.put(row));
+        return rows.length;
+    });
+
+    const getMeta = key => withStore('meta', 'readonly', store => {
+        const box = { value: null };
+        store.get(key).onsuccess = event => { box.value = event.target.result || null; };
+        return box;
+    }).then(box => box.value);
+
+    const putMeta = row => withStore('meta', 'readwrite', store => { store.put(row); return true; });
+
+    /* ---------------- helpers ---------------- */
+    const dayKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    function bookWeight(book) {
+        const quotes = (book.quotes || []).length;
+        return [Number(book.lastReadAt) || 0, Number(book.current) || 0, quotes, Number(book.addedAt) || 0];
+    }
+
+    function newer(a, b) {
+        const wa = bookWeight(a), wb = bookWeight(b);
+        for (let i = 0; i < wa.length; i += 1) {
+            if (wa[i] !== wb[i]) return wa[i] > wb[i] ? a : b;
+        }
+        return a;
+    }
+
+    function mergeQuotes(base, extra) {
+        const out = Array.isArray(base) ? base.slice() : [];
+        const seen = new Set(out.map(q => `${q.text}|${q.page || ''}`));
+        (Array.isArray(extra) ? extra : []).forEach(q => {
+            const key = `${q.text}|${q.page || ''}`;
+            if (!seen.has(key)) { seen.add(key); out.push(q); }
+        });
+        return out;
+    }
+
+    function mergeBooks(localBooks, cloudBooks, tombstones) {
+        const byId = new Map();
+        localBooks.forEach(book => byId.set(book.id, book));
+        let skipped = 0;
+        cloudBooks.forEach(cloud => {
+            if (!cloud || typeof cloud.id !== 'string') return;
+            if (tombstones.has(cloud.id) && !byId.has(cloud.id)) { skipped += 1; return; }
+            const local = byId.get(cloud.id);
+            if (!local) { byId.set(cloud.id, cloud); return; }
+            const winner = newer(local, cloud);
+            const other = winner === local ? cloud : local;
+            byId.set(cloud.id, { ...winner, quotes: mergeQuotes(winner.quotes, other.quotes) });
+        });
+        return { books: [...byId.values()], skipped };
+    }
+
+    function mergeSettings(local, cloud) {
+        const goal = Math.max(Number(local && local.goal) || 0, Number(cloud && cloud.goal) || 0) || 2;
+        const days = new Set([...(local && local.readDays) || [], ...(cloud && cloud.readDays) || []]);
+        return { key: 'settings', goal, readDays: [...days].sort() };
+    }
+
+    /* ---------------- Drive ---------------- */
+    async function drive(path, options = {}) {
+        const res = await fetch(`https://www.googleapis.com/drive/v3${path}`, {
+            ...options,
+            headers: { ...(options.headers || {}), Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) throw new Error(`drive_${res.status}`);
+        return res;
+    }
+
+    async function findCloudFile() {
+        const query = encodeURIComponent(`name='${FILE_NAME}'`);
+        const res = await drive(`/files?spaces=appDataFolder&q=${query}&fields=files(id,name,modifiedTime)`);
+        const data = await res.json();
+        return ((data.files || [])[0]) || null;
+    }
+
+    async function readCloud(file) {
+        const res = await drive(`/files/${file.id}?alt=media`);
+        const text = await res.text();
+        try { return JSON.parse(text); } catch (err) { return { books: [], settings: null }; }
+    }
+
+    async function writeCloud(payload, file) {
+        const body = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+        if (file) {
+            await fetch(`https://www.googleapis.com/upload/drive/v3/files/${file.id}?uploadType=media`, {
+                method: 'PATCH',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body,
+            }).then(res => { if (!res.ok) throw new Error(`upload_${res.status}`); });
+            return;
+        }
+        const boundary = 'maktabti-sync-boundary';
+        const multipart = new Blob([
+            `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
+            JSON.stringify({ name: FILE_NAME, parents: ['appDataFolder'] }),
+            `\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n`,
+            JSON.stringify(payload),
+            `\r\n--${boundary}--`,
+        ], { type: `multipart/related; boundary=${boundary}` });
+        const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+            body: multipart,
+        });
+        if (!res.ok) throw new Error(`upload_${res.status}`);
+    }
+
+    /* ---------------- Google sign-in ---------------- */
+    function loadGis() {
+        if (window.google && window.google.accounts && window.google.accounts.oauth2) return Promise.resolve();
+        return new Promise((resolve, reject) => {
+            const existing = document.getElementById('gis-script');
+            if (existing) { existing.addEventListener('load', () => resolve(), { once: true }); return; }
+            const script = document.createElement('script');
+            script.id = 'gis-script';
+            script.src = 'https://accounts.google.com/gsi/client';
+            script.async = true;
+            script.onload = () => resolve();
+            script.onerror = () => reject(new Error('gis'));
+            document.head.appendChild(script);
+        });
+    }
+
+    function getToken(interactive) {
+        if (token) return Promise.resolve(token);
+        return loadGis().then(() => new Promise((resolve, reject) => {
+            const client = window.google.accounts.oauth2.initTokenClient({
+                client_id: CLIENT_ID,
+                scope: SCOPE,
+                callback: response => {
+                    if (response && response.access_token) { token = response.access_token; resolve(token); }
+                    else reject(new Error('sign_in'));
+                },
+                error_callback: () => reject(new Error('sign_in')),
+            });
+            client.requestAccessToken({ prompt: interactive ? 'consent' : '' });
+        }));
+    }
+
+    /* ---------------- actions ---------------- */
+    async function backup() {
+        const [books, settings] = await Promise.all([all('books'), getMeta('settings')]);
+        const payload = {
+            app: 'maktabti',
+            version: 1,
+            savedAt: new Date().toISOString(),
+            books: books.map(book => ({ ...book })),
+            settings: settings || null,
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `maktabti-backup-${dayKey(new Date())}.json`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        return { books: books.length };
+    }
+
+    async function sync() {
+        await getToken(true);
+        const [localBooks, localSettings, state] = await Promise.all([all('books'), getMeta('settings'), getMeta(STATE_KEY)]);
+        const known = new Set((state && state.ids) || []);
+        const deleted = new Set((state && state.deleted) || []);
+        localBooks.forEach(book => {
+            deleted.delete(book.id);
+            known.add(book.id);
+        });
+        const file = await findCloudFile();
+        const cloud = file ? await readCloud(file) : { books: [], settings: null };
+        const { books: mergedBooks, skipped } = mergeBooks(localBooks, cloud.books || [], deleted);
+        if (mergedBooks.length < localBooks.length) {
+            throw new Error('count_down');
+        }
+        const mergedSettings = mergeSettings(localSettings, cloud.settings);
+        const localById = new Map(localBooks.map(book => [book.id, book]));
+        const toWrite = mergedBooks.filter(book => {
+            const local = localById.get(book.id);
+            return !local || JSON.stringify(local) !== JSON.stringify(book);
+        });
+        if (toWrite.length) await putAll('books', toWrite);
+        await putMeta(mergedSettings);
+        await putMeta({ key: STATE_KEY, ids: mergedBooks.map(book => book.id), deleted: [...deleted] });
+        await writeCloud({
+            app: 'maktabti',
+            version: 1,
+            savedAt: new Date().toISOString(),
+            books: mergedBooks,
+            settings: mergedSettings,
+        }, file);
+        return { before: localBooks.length, after: mergedBooks.length, added: mergedBooks.length - localBooks.length, skipped };
+    }
+
+    async function orphanFiles() {
+        const [books, files] = await Promise.all([all('books'), all('files')]);
+        const known = new Set(books.map(book => book.id));
+        return files.filter(record => record && record.blob && !known.has(record.id)).map(record => ({
+            id: record.id,
+            name: (record.blob.name || 'ملف من غير اسم').replace(/\.pdf$/i, ''),
+        }));
+    }
+
+    async function restore(record) {
+        const file = await withStore('files', 'readonly', store => {
+            const box = { value: null };
+            store.get(record.id).onsuccess = event => { box.value = event.target.result || null; };
+            return box;
+        }).then(box => box.value);
+        if (!file || !file.blob) throw new Error('missing_file');
+        const book = {
+            id: record.id,
+            title: record.name,
+            author: '',
+            category: '',
+            pages: null,
+            current: 0,
+            status: 'want',
+            cover: null,
+            tint: '#6d7d50',
+            quotes: [],
+            addedAt: Date.now(),
+            lastReadAt: null,
+            finishedAt: null,
+            fileName: file.blob.name || `${record.name}.pdf`,
+        };
+        await putAll('books', [book]);
+        return book;
+    }
+
+    /* ---------------- UI ---------------- */
+    function card() {
+        const wrap = document.createElement('section');
+        wrap.className = 'sync-card';
+        wrap.id = 'sync-card';
+        wrap.innerHTML = `
+            <h2>النسخ والمزامنة</h2>
+            <p class="sync-note">نسخة على جهازك في أي وقت. والمزامنة بجوجل اتحاد بس: بتضيف الجديد، وعمرها ما بتمسح كتاب من جهاز تاني. الحذف بيفضل على الجهاز اللي مسحته.</p>
+            <div class="sync-actions">
+                <button type="button" class="sync-btn" data-sync="backup">نسخة احتياطية</button>
+                <button type="button" class="sync-btn sync-btn--primary" data-sync="link">اربطي بحسابك</button>
+                <button type="button" class="sync-btn" data-sync="restore">استرجاع ملفات</button>
+            </div>
+            <p class="sync-status" role="status"></p>
+            <div class="sync-restore" hidden></div>`;
+        const status = wrap.querySelector('.sync-status');
+        const say = text => { status.textContent = text; };
+
+        wrap.querySelectorAll('[data-sync]').forEach(button => {
+            button.addEventListener('click', async () => {
+                if (busy) return;
+                busy = true;
+                wrap.querySelectorAll('[data-sync]').forEach(b => { b.disabled = true; });
+                try {
+                    if (button.dataset.sync === 'backup') {
+                        const result = await backup();
+                        say(`نزلت نسخة فيها ${result.books} كتاب على جهازك.`);
+                    } else if (button.dataset.sync === 'link') {
+                        say('بفتح تسجيل الدخول بجوجل…');
+                        const result = await sync();
+                        say(`عندك ${result.before} كتاب — بعد المزامنة ${result.after}${result.added ? ` (+${result.added})` : ''}. هعمل تحديث للصفحة.`);
+                        setTimeout(() => location.reload(), 1400);
+                    } else {
+                        const list = await orphanFiles();
+                        const box = wrap.querySelector('.sync-restore');
+                        if (!list.length) { box.hidden = true; say('مفيش ملفات من غير كتاب.'); }
+                        else {
+                            box.hidden = false;
+                            box.innerHTML = `<p class="sync-note">ملفات على الجهاز مالهاش كتاب على الرف:</p><ul class="sync-list">${list.map(item => `<li><span>${item.name}</span><button type="button" class="sync-btn" data-restore="${item.id}">رجّعيها للرف</button></li>`).join('')}</ul>`;
+                            box.querySelectorAll('[data-restore]').forEach(btn => btn.addEventListener('click', async () => {
+                                const item = list.find(entry => entry.id === btn.dataset.restore);
+                                btn.disabled = true;
+                                try {
+                                    await restore(item);
+                                    btn.closest('li').remove();
+                                    say(`رجّعت «${item.name}» للرف.`);
+                                } catch (err) {
+                                    btn.disabled = false;
+                                    say('مش قادر أرجّع الملف ده.');
+                                }
+                            }));
+                            say(`عندك ${list.length} ملف محتاج استرجاع.`);
+                        }
+                    }
+                } catch (err) {
+                    const message = err && err.message;
+                    say(message === 'count_down'
+                        ? 'وقفت المزامنة: عدد الكتب هيقل. مفيش حاجة اتغيرت.'
+                        : message === 'sign_in'
+                            ? 'تسجيل الدخول ما كملش. جرّبي تاني.'
+                            : 'المزامنة مش متاحة دلوقتي. جرّبي تاني بعد شوية.');
+                } finally {
+                    busy = false;
+                    wrap.querySelectorAll('[data-sync]').forEach(b => { b.disabled = false; });
+                }
+            });
+        });
+        return wrap;
+    }
+
+    function mount() {
+        if (!document.body) return;
+        if (document.getElementById('sync-card')) return;
+        const app = document.getElementById('app');
+        if (!app) return;
+        const host = app.querySelector('.page') || app;
+        host.appendChild(card());
+    }
+
+    function boot() {
+        mount();
+        const app = document.getElementById('app');
+        if (app) new MutationObserver(() => mount()).observe(app, { childList: true, subtree: true });
+        let ticks = 0;
+        const timer = setInterval(() => {
+            mount();
+            if (++ticks > 15 || document.getElementById('sync-card')) clearInterval(timer);
+        }, 1000);
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+})();
+</script>
 <script id="chat-app">
 /* ============================================================
    رفيق المعرفة — chat inside the app
