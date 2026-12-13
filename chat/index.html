@@ -2447,6 +2447,14 @@ body:has(.login-page) .chat-launch { display: none; }
 .sync-sheet-status { min-height: 1.2em; margin: 12px 0 0; font-size: 12.5px; color: var(--ink-2); }
 .sync-sheet-list { margin-top: 8px; }
 .chat-sign-link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* ---- ابدأي من جديد ---- */
+.sync-confirm { margin: 10px 0 4px; padding: 12px 14px; border-radius: 16px; background: rgba(140,61,44,.07); border: 1px solid rgba(140,61,44,.25); }
+.sync-confirm[hidden] { display: none; }
+.sync-confirm p { margin: 0 0 10px; font-size: 13px; line-height: 1.7; color: var(--ink); font-weight: 600; }
+.sync-confirm-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.sync-btn-danger { background: var(--accent) !important; color: #fff !important; border-color: var(--accent) !important; }
+.sync-btn-danger:hover { filter: brightness(1.05); }
 </style>
 <script id="auth-app">
 /* ============================================================
@@ -2834,6 +2842,10 @@ body:has(.login-page) .chat-launch { display: none; }
             const [localBooks, localSettings, state] = await Promise.all([all('books'), getMeta('settings'), getMeta(STATE_KEY)]);
             const known = new Set((state && state.ids) || []);
             const deleted = new Set((state && state.deleted) || []);
+            const localIds = new Set(localBooks.map(book => book.id));
+            // كتاب كان على الجهاز في آخر مزامنة ومش موجود دلوقتي = اتمسح محليًا.
+            // بنسيبه علامة عندنا، فمش بيرجع تاني من السحابة ولا بيترفع تاني.
+            known.forEach(id => { if (!localIds.has(id)) deleted.add(id); });
             localBooks.forEach(book => { deleted.delete(book.id); known.add(book.id); });
 
             report('بدور على مكتبتك…', 0);
@@ -2851,10 +2863,22 @@ body:has(.login-page) .chat-launch { display: none; }
             await putMeta(mergedSettings);
             await putMeta({ key: STATE_KEY, ids: mergedBooks.map(book => book.id), deleted: [...deleted] });
 
-            report('بحفظ الرف على حسابك…', 0.2);
-            await writeCloud({
-                app: 'maktabti', version: 1, savedAt: new Date().toISOString(), books: mergedBooks, settings: mergedSettings,
-            }, file);
+            // الرف على الجهاز فاضي والمكتبة على الحساب فيها كتب: ده تنزيل بس، مش رفع.
+            const cloudBooks = cloud.books || [];
+            const downloadOnly = localBooks.length === 0 && cloudBooks.length > 0;
+            if (downloadOnly) {
+                report('بجهّز مكتبتك…', 0.6);
+            } else if (!mergedBooks.length) {
+                report('بنجهّز حسابك…', 0.4);
+                await writeCloud({
+                    app: 'maktabti', version: 1, savedAt: new Date().toISOString(), books: mergedBooks, settings: mergedSettings,
+                }, file);
+            } else {
+                report('بحفظ الرف على حسابك…', 0.2);
+                await writeCloud({
+                    app: 'maktabti', version: 1, savedAt: new Date().toISOString(), books: mergedBooks, settings: mergedSettings,
+                }, file);
+            }
 
             let uploaded = 0;
             const failed = [];
@@ -2962,6 +2986,22 @@ body:has(.login-page) .chat-launch { display: none; }
         };
     }
 
+    /* ---------------- backup + reset ---------------- */
+    async function downloadBackup() {
+        const [books, settings] = await Promise.all([all('books'), getMeta('settings')]);
+        const payload = { app: 'maktabti', version: 1, savedAt: new Date().toISOString(), books, settings };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `maktabti-backup-${dayKey(new Date())}.json`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        return books.length;
+    }
+
     /* ---------------- UI: settings ---------------- */
     function settingsSheet() {
         if (settingsEl) { settingsEl.remove(); settingsEl = null; }
@@ -3014,18 +3054,8 @@ body:has(.login-page) .chat-launch { display: none; }
 
         sheet.querySelector('[data-sheet="backup"]').addEventListener('click', async () => {
             try {
-                const [books, settings] = await Promise.all([all('books'), getMeta('settings')]);
-                const payload = { app: 'maktabti', version: 1, savedAt: new Date().toISOString(), books, settings };
-                const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-                const url = URL.createObjectURL(blob);
-                const link = document.createElement('a');
-                link.href = url;
-                link.download = `maktabti-backup-${dayKey(new Date())}.json`;
-                document.body.appendChild(link);
-                link.click();
-                link.remove();
-                setTimeout(() => URL.revokeObjectURL(url), 4000);
-                say(`نزلت نسخة فيها ${books.length} كتاب.`);
+                const count = await downloadBackup();
+                say(`نزلت نسخة فيها ${count} كتاب.`);
             } catch (err) {
                 say('مقدرتش أعمل النسخة. جرّبي تاني.');
             }
