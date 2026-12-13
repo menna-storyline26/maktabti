@@ -2989,8 +2989,8 @@ body:has(.login-page) .chat-launch { display: none; }
         const accountBtn = sheet.querySelector('[data-sheet="account"]');
         const paintAccount = () => {
             const signed = !!token;
-            accountText.textContent = signed ? 'متصل بجوجل — المزامنة تلقائية.' : 'مش متصلة. المكتبة على الجهاز ده بس.';
-            accountBtn.textContent = signed ? 'تسجيل الخروج' : 'اربطي بحسابك';
+            accountText.textContent = signed ? 'متصل بجوجل — المزامنة تلقائية.' : 'مش مسجّلة دخول. المكتبة على الجهاز ده بس.';
+            accountBtn.textContent = signed ? 'تسجيل الخروج' : 'تسجيل الدخول بجوجل';
             accountBtn.hidden = false;
         };
         paintAccount();
