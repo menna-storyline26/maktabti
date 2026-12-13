@@ -2512,6 +2512,8 @@ body:has(.login-page) .chat-launch { display: none; }
         return String(text || '')
             .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
             .replace(/[أإآٱ]/g, 'ا')
+            .replace(/ؤ/g, 'و')
+            .replace(/ئ/g, 'ي')
             .replace(/ى/g, 'ي')
             .replace(/ة/g, 'ه')
             .replace(/[؟?!.،,]/g, ' ')
