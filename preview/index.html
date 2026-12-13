@@ -3026,12 +3026,6 @@ body:has(.login-page) .chat-launch { display: none; }
             el.querySelector('.sync-gate-status').textContent = 'بفتح صفحة جوجل…';
             window.MaktabtiAuth.signIn('sync');
         });
-        el.querySelector('[data-gate="skip"]').addEventListener('click', () => {
-            try { localStorage.setItem(SKIP_KEY, '1'); } catch (err) { /* ignore */ }
-            hideOverlay();
-            mountGear();
-            scheduleBackgroundSync();
-        });
         if (window.MaktabtiAuth && window.MaktabtiAuth.returned && window.MaktabtiAuth.returned.error) {
             el.querySelector('.sync-gate-status').textContent = 'تسجيل الدخول ما كملش. دوسي الزرار تاني.';
         }
