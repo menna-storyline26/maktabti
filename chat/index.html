@@ -1810,6 +1810,9 @@ async function handleAttachFile(file, bookId) {
     }
 }
 
+window.__maktabtiAttachFile = handleAttachFile;
+window.__maktabtiNotice = message => toast(message, 9000);
+
 function cleanTitle(value) {
     const title = String(value || '').trim();
     if (!title) return '';
@@ -1869,6 +1872,12 @@ async function saveNewBook() {
     state.openId = book.id;
     render();
     toast('اتضاف على الرف');
+    if (typeof window.__maktabtiUploadFile === 'function') {
+        window.__maktabtiUploadFile(book).then(result => {
+            if (result === 'uploaded') toast('ملف الكتاب اترفع على حسابك', 4000);
+            else if (result !== 'same') toast('الملف على الجهاز. الرفع هيكمل بعدين.', 5000);
+        }).catch(() => toast('الملف على الجهاز بس. الرفع فشل — من الاعدادات ← ملفات الكتب جرّبي تاني.', 8000));
+    }
 }
 
 /* ---------------- reading ---------------- */
@@ -2868,6 +2877,12 @@ body:has(.login-page) .chat-launch { display: none; }
         return ((data.files || [])[0]) || null;
     }
 
+    async function cloudFileList() {
+        const res = await drive('/files?spaces=appDataFolder&fields=files(id,name,size,modifiedTime)&pageSize=1000');
+        const data = await res.json();
+        return data.files || [];
+    }
+
     async function readCloud(file) {
         const res = await drive(`/files/${file.id}?alt=media`);
         const text = await res.text();
@@ -3063,6 +3078,9 @@ body:has(.login-page) .chat-launch { display: none; }
                     failed.push(book.title);
                 }
             }
+            if (failed.length && typeof window.__maktabtiNotice === 'function') {
+                window.__maktabtiNotice(`في ${failed.length} كتاب ملفه ما اترفعش على حسابك. من الاعدادات ← ملفات الكتب اعملي فحص وارفعيه.`);
+            }
             const merged = await all('books');
             try { localStorage.setItem(SIGNATURE_KEY, signature(merged)); } catch (err) { /* ignore */ }
             return { before: localBooks.length, after: mergedBooks.length, uploaded, failed };
@@ -3244,6 +3262,8 @@ body:has(.login-page) .chat-launch { display: none; }
                         <button type="button" class="sync-btn" data-sheet="account"></button></div>
                     <div class="sync-row"><div><strong>نسخة احتياطية</strong><p>ملف JSON على جهازك فيه الرف والتقدّم والاقتباسات.</p></div>
                         <button type="button" class="sync-btn" data-sheet="backup">نزّليها</button></div>
+                    <div class="sync-row"><div><strong>ملفات الكتب</strong><p data-files-note>بتشوف كل كتاب ملفه على حسابك ولا لسه.</p></div>
+                        <button type="button" class="sync-btn" data-sheet="files">افحصي</button></div>
                     <div class="sync-row"><div><strong>استرجاع ملفات</strong><p>ملفات PDF على الجهاز مالهاش كتاب على الرف.</p></div>
                         <button type="button" class="sync-btn" data-sheet="restore">دوّري</button></div>
                     <p class="sync-sheet-last" data-last-sync></p>
@@ -3298,6 +3318,61 @@ body:has(.login-page) .chat-launch { display: none; }
                 say(`نزلت نسخة فيها ${count} كتاب.`);
             } catch (err) {
                 say('مقدرتش أعمل النسخة. جرّبي تاني.');
+            }
+        });
+
+        sheet.querySelector('[data-sheet="files"]').addEventListener('click', async () => {
+            const listBox = sheet.querySelector('.sync-sheet-list');
+            const note = sheet.querySelector('[data-files-note]');
+            if (!token) { say('سجّلي الدخول الأول عشان أقدر أشوف حسابك.'); return; }
+            note.textContent = 'بدور على الملفات…';
+            listBox.innerHTML = '';
+            try {
+                const [cloudFiles, books, localRecords] = await Promise.all([cloudFileList(), all('books'), all('files')]);
+                const cloud = new Set(cloudFiles.map(f => f.name));
+                const local = new Set((localRecords || []).filter(r => r && r.blob).map(r => r.id));
+                const missing = books.filter(b => !cloud.has(fileCloudName(b.id)));
+                const uploadable = missing.filter(b => local.has(b.id));
+                const lost = missing.filter(b => !local.has(b.id));
+                note.textContent = `${books.length - missing.length} من ${books.length} كتاب ملفه على حسابك.`;
+                if (!missing.length) { say('كل ملفات الكتب على حسابك'); return; }
+                let html = '';
+                if (uploadable.length) {
+                    html += `<p class="sync-note">${uploadable.length} كتاب ملفه على الجهاز بس ومش على حسابك:</p><ul class="sync-list">${uploadable.map(b => `<li><span>${b.title}</span><button type="button" class="sync-btn" data-upload="${b.id}">ارفعيه</button></li>`).join('')}</ul>`;
+                }
+                if (lost.length) {
+                    html += `<p class="sync-note">${lost.length} كتاب ملفه مش موجود هنا. اختاريه من جهازك:</p><ul class="sync-list">${lost.map(b => `<li><span>${b.title}</span><button type="button" class="sync-btn" data-pick="${b.id}">اختاري الملف</button></li>`).join('')}</ul>`;
+                }
+                listBox.innerHTML = html;
+                listBox.querySelectorAll('[data-upload]').forEach(btn => btn.addEventListener('click', async () => {
+                    const book = books.find(b => b.id === btn.dataset.upload);
+                    if (!book) return;
+                    btn.disabled = true;
+                    btn.textContent = 'برفع…';
+                    try {
+                        const result = await uploadBookFile(book);
+                        btn.textContent = result === 'same' ? 'على حسابك' : 'اترفع';
+                        say(`«${book.title}» اترفع على حسابك.`);
+                    } catch (err) {
+                        btn.disabled = false;
+                        btn.textContent = 'جرّبي تاني';
+                        say(`فشل رفع «${book.title}». جرّبي تاني.`);
+                    }
+                }));
+                listBox.querySelectorAll('[data-pick]').forEach(btn => btn.addEventListener('click', () => {
+                    const input = document.createElement('input');
+                    input.type = 'file';
+                    input.accept = 'application/pdf,.pdf';
+                    input.onchange = () => {
+                        const file = input.files && input.files[0];
+                        if (file && typeof window.__maktabtiAttachFile === 'function') {
+                            window.__maktabtiAttachFile(file, btn.dataset.pick);
+                        }
+                    };
+                    input.click();
+                }));
+            } catch (err) {
+                note.textContent = 'مقدرتش أفحص دلوقتي. جرّبي تاني.';
             }
         });
 
@@ -3459,7 +3534,7 @@ body:has(.login-page) .chat-launch { display: none; }
 (function () {
     'use strict';
 
-    const BUILD_TAG = 'v15';
+    const BUILD_TAG = 'v16';
     const CHAT_ENDPOINT = 'https://lib-proxy.maktabti-reading.workers.dev/chat';
     const CHAT_GOOGLE_CLIENT_ID = '507265551325-vc4ib12qjd61ujgsr9uqav3fjc5dp84s.apps.googleusercontent.com';
     let googleCredential = (window.MaktabtiAuth && window.MaktabtiAuth.token()) || '';
