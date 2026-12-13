@@ -1105,6 +1105,13 @@ button.chip {
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script src="https://menna-storyline26.github.io/maktabti-chat/pdf.min.js"></script>
+<script>
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+        navigator.serviceWorker.register('./sw.js').catch(function () { /* ignore */ });
+    });
+}
+</script>
 <script>/* ============================================================
    مكتبتي — a personal reading library
    Vanilla JS · IndexedDB storage · pdf.js rendering
@@ -1576,6 +1583,26 @@ function refreshShelf() {
     if (box) box.classList.toggle('is-filled', !!state.query);
 }
 
+function markOfflineReady() {
+    // علامة صغيرة على الكتب اللي ملفها متخزن على الجهاز (بتفتح من غير نت).
+    if (!indexedDB) return;
+    const req = indexedDB.open('maktabti');
+    req.onsuccess = () => {
+        const d = req.result;
+        if (!d.objectStoreNames.contains('files')) { d.close(); return; }
+        const keys = d.transaction('files', 'readonly').objectStore('files').getAllKeys();
+        keys.onsuccess = () => {
+            const have = new Set(keys.result || []);
+            document.querySelectorAll('.book[data-id]').forEach(card => {
+                card.classList.toggle('is-offline', have.has(card.dataset.id));
+            });
+            d.close();
+        };
+        keys.onerror = () => d.close();
+    };
+    req.onerror = () => {};
+}
+
 function render() {
     const app = document.getElementById('app');
     const book = state.openId ? bookById(state.openId) : null;
@@ -1596,6 +1623,7 @@ function render() {
         app.innerHTML = shelfHTML();
         try { document.documentElement.removeAttribute('data-open-book'); } catch (err) { /* ignore */ }
         paintShelves();
+        markOfflineReady();
     }
     document.body.classList.toggle('is-book', !!book);
 }
@@ -1812,7 +1840,10 @@ async function openReader(bookId, page) {
         record = record && record.blob ? await getOne('files', bookId) : record;
     }
     if (!record || !record.blob) {
-        toast('ملف الكتاب مش موجود على الجهاز.');
+        const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        toast(offline
+            ? 'الكتاب ده لسه مش متخزن على الجهاز. أول ما النت يرجع، افتحيه مرة واحدة وهيتحفظ ويتفتح بعدها أوفلاين.'
+            : 'ملف الكتاب مش موجود على الجهاز.');
         return;
     }
     state.reading = book;
@@ -2478,6 +2509,10 @@ body:has(.login-page) .chat-launch { display: none; }
 /* ---- محادثة جديدة ---- */
 .chat-new { border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); border-radius: 999px; padding: 5px 10px; font: inherit; font-size: 11.5px; cursor: pointer; margin-inline-start: auto; margin-inline-end: 8px; }
 .chat-new:hover { border-color: var(--olive); color: var(--olive); }
+
+/* ---- متاح أوفلاين ---- */
+.book.is-offline { position: relative; }
+.book.is-offline::after { content: 'أوفلاين'; position: absolute; top: 8px; inset-inline-start: 8px; background: rgba(109,125,80,.16); color: var(--olive); font-size: 9.5px; padding: 2px 6px; border-radius: 999px; }
 </style>
 <script id="auth-app">
 /* ============================================================
@@ -3923,8 +3958,14 @@ body:has(.login-page) .chat-launch { display: none; }
                     answer.text = response;
                     answer.teach = /مش عارف|مش متأكد|معنديش/.test(response);
                 } catch (err) {
-                    const code = /^http_\d+$/.test(err.message) ? ` (${err.message.slice(5)})` : '';
-                    answer.text = (err.message === 'limit' ? 'الشات العام وصل لحد الاستخدام دلوقتي.' : `الشات العام مش متاح دلوقتي${code}.`) + ' تقدري تستخدمي بطاقات الكتب أو تضيفي بطاقة جديدة.';
+                    const offline = (typeof navigator !== 'undefined' && navigator.onLine === false)
+                        || err.name === 'TypeError' || /fetch|network|timeout/i.test(String(err.message || ''));
+                    if (offline) {
+                        answer.text = 'الشات محتاج نت. رفّك وقرايتك شغالين أوفلاين عادي — أول ما النت يرجع، ابعتيني السؤال تاني.';
+                    } else {
+                        const code = /^http_\d+$/.test(err.message) ? ` (${err.message.slice(5)})` : '';
+                        answer.text = (err.message === 'limit' ? 'الشات العام وصل لحد الاستخدام دلوقتي.' : `الشات العام مش متاح دلوقتي${code}.`) + ' تقدري تستخدمي بطاقات الكتب أو تضيفي بطاقة جديدة.';
+                    }
                 }
             } else if (chatMode === 'general' && CHAT_ENDPOINT) {
                 answer.text += ' ولو عايزة تستخدمي الشات العام، ادخلي بجوجل من تحت.';
