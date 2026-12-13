@@ -2466,6 +2466,8 @@ body:has(.login-page) .chat-launch { display: none; }
 /* ---- محفوظ ✓ ---- */
 .sync-saved { position: fixed; inset-inline: 0; bottom: 14px; margin: 0 auto; width: fit-content; padding: 5px 12px; border-radius: 999px; background: rgba(109,125,80,.14); color: var(--olive); font-size: 11.5px; opacity: 0; transform: translateY(6px); transition: opacity .25s ease, transform .25s ease; pointer-events: none; z-index: 88; }
 .sync-saved.is-on { opacity: 1; transform: translateY(0); }
+.sync-saved.is-bad { background: rgba(140,61,44,.14); color: var(--accent); }
+.sync-sheet-last { margin: 10px 0 0; font-size: 11.5px; color: var(--ink-3); }
 </style>
 <script id="auth-app">
 /* ============================================================
@@ -2976,21 +2978,18 @@ body:has(.login-page) .chat-launch { display: none; }
         }
     }
 
+    async function stampSync() {
+        try { await putMeta({ key: 'lastSync', at: Date.now() }); } catch (err) { /* ignore */ }
+    }
+
     function scheduleBackgroundSync() {
         if (backgroundTimer) return;
         const tick = async () => {
             if (!token || syncing) return;
             if (document.hidden) return;
-            try {
-                const books = await all('books');
-                const sig = signature(books);
-                let last = '';
-                try { last = localStorage.getItem(SIGNATURE_KEY) || ''; } catch (err) { /* ignore */ }
-                if (last && sig !== last) await syncNow();
-                else if (!last) localStorage.setItem(SIGNATURE_KEY, sig);
-            } catch (err) { /* quiet */ }
+            try { await syncNow(); await stampSync(); } catch (err) { /* quiet */ }
         };
-        backgroundTimer = setInterval(tick, 20000);
+        backgroundTimer = setInterval(tick, 30000);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
         window.addEventListener('focus', tick);
         setTimeout(tick, 4000);
@@ -3067,27 +3066,56 @@ body:has(.login-page) .chat-launch { display: none; }
 
     let saveTimer = null;
 
-    function savedTick() {
+    // أول ما التطبيق يفتح: اقرأ السحابة وادمج قبل أي كتابة، ولو الرف اتغير نعرضه من جديد.
+    async function pullThenMaybeReload() {
+        if (!token || syncing) return;
+        try {
+            const before = signature(await all('books'));
+            await syncNow();
+            await stampSync();
+            const after = signature(await all('books'));
+            if (before !== after) {
+                let already = '';
+                try { already = sessionStorage.getItem('maktabti-reloaded-after-pull') || ''; } catch (err) { /* ignore */ }
+                if (!already) {
+                    try { sessionStorage.setItem('maktabti-reloaded-after-pull', '1'); } catch (err) { /* ignore */ }
+                    location.reload();
+                }
+            }
+        } catch (err) { /* quiet */ }
+    }
+
+    function savedTick(state) {
         let el = document.getElementById('sync-saved');
         if (!el) {
             el = document.createElement('div');
             el.id = 'sync-saved';
             el.className = 'sync-saved';
-            el.textContent = 'محفوظ ✓';
             document.body.appendChild(el);
         }
+        if (state === 'saving') el.textContent = 'بيتحفظ…';
+        else if (state === 'failed') el.textContent = 'مش محفوظ — بجرب تاني';
+        else el.textContent = 'محفوظ ✓';
+        el.classList.toggle('is-bad', state === 'failed');
         el.classList.add('is-on');
         clearTimeout(el._timer);
-        el._timer = setTimeout(() => el.classList.remove('is-on'), 1600);
+        if (state !== 'failed') el._timer = setTimeout(() => el.classList.remove('is-on'), 1600);
     }
 
     function scheduleSave() {
         if (!token) return;
-        savedTick();
+        savedTick('saving');
         clearTimeout(saveTimer);
         saveTimer = setTimeout(async () => {
             if (syncing) { scheduleSave(); return; }
-            try { await syncNow(); } catch (err) { /* quiet */ }
+            try {
+                await syncNow();
+                await stampSync();
+                savedTick('saved');
+            } catch (err) {
+                savedTick('failed');
+                setTimeout(scheduleSave, 4000);
+            }
         }, 400);
     }
 
@@ -3127,6 +3155,7 @@ body:has(.login-page) .chat-launch { display: none; }
                         <button type="button" class="sync-btn" data-sheet="backup">نزّليها</button></div>
                     <div class="sync-row"><div><strong>استرجاع ملفات</strong><p>ملفات PDF على الجهاز مالهاش كتاب على الرف.</p></div>
                         <button type="button" class="sync-btn" data-sheet="restore">دوّري</button></div>
+                    <p class="sync-sheet-last" data-last-sync></p>
                     <p class="sync-sheet-status" role="status"></p>
                     <div class="sync-sheet-list"></div>
                 </div>
@@ -3137,6 +3166,16 @@ body:has(.login-page) .chat-launch { display: none; }
         const say = text => { status.textContent = text; };
         const accountText = sheet.querySelector('[data-account]');
         const accountBtn = sheet.querySelector('[data-sheet="account"]');
+        const lastEl = sheet.querySelector('[data-last-sync]');
+        const paintLast = async () => {
+            try {
+                const row = await getMeta('lastSync');
+                if (!row || !row.at) { lastEl.textContent = 'لسه محصلش مزامنة.'; return; }
+                const d = new Date(row.at);
+                lastEl.textContent = `آخر مزامنة: ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+            } catch (err) { lastEl.textContent = ''; }
+        };
+        paintLast();
         const paintAccount = () => {
             const signed = !!token;
             accountText.textContent = signed ? 'متصل بجوجل — المزامنة تلقائية.' : 'مش مسجّلة دخول. المكتبة على الجهاز ده بس.';
@@ -3276,6 +3315,7 @@ body:has(.login-page) .chat-launch { display: none; }
         }
         if (signed) {
             mountGear();
+            if (!(returned && !returned.error)) pullThenMaybeReload();
             const silentReturn = !!(returned && returned.state === 'refresh');
             if (returned && !returned.error && !silentReturn) {
                 const screen = firstRunScreen();
@@ -3324,7 +3364,7 @@ body:has(.login-page) .chat-launch { display: none; }
 (function () {
     'use strict';
 
-    const BUILD_TAG = 'v9';
+    const BUILD_TAG = 'v10';
     const CHAT_ENDPOINT = 'https://lib-proxy.maktabti-reading.workers.dev/chat';
     const CHAT_GOOGLE_CLIENT_ID = '507265551325-vc4ib12qjd61ujgsr9uqav3fjc5dp84s.apps.googleusercontent.com';
     let googleCredential = (window.MaktabtiAuth && window.MaktabtiAuth.token()) || '';
