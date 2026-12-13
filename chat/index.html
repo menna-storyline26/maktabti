@@ -2368,6 +2368,29 @@ body.is-book .chat-launch { display: none; }
 
 body:has(.login-page) .chat-launch { display: none; }
 
+.build-tag {
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+    color: var(--ink-3);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 1px 8px;
+    line-height: 1.6;
+}
+
+.chat-source, .chat-teach-button { display: block; margin-top: .6rem; }
+.chat-source { color: var(--accent-ink); text-underline-offset: .2em; }
+.chat-teach { display: grid; gap: .5rem; margin-top: .6rem; white-space: normal; }
+.chat-teach label { display: grid; gap: .2rem; }
+.chat-teach :is(input, textarea) { width: 100%; background: var(--surface); color: var(--ink); border: 1px solid var(--line); padding: .4rem .55rem; border-radius: .55rem; font: inherit; }
+.chat-teach p, .chat-teach-status { font-size: .85em; color: var(--ink-2); }
+.chat-sign-in:empty { display: none; }
+.chat-sign-in { display: grid; gap: .3rem; padding: .4rem 1rem; font-size: .82em; color: var(--ink-2); }
+.chat-modes { display: flex; gap: .4rem; padding: .55rem 1rem 0; }
+.chat-modes [aria-pressed="true"] { border-color: var(--olive); color: var(--ink); background: var(--olive-soft); }
+.chat-suggestions[hidden], .chat-privacy[hidden] { display: none; }
+.chat-privacy { margin: .3rem 1rem; font-size: .8em; color: var(--ink-2); }
 </style>
 <script id="chat-app">
 /* ============================================================
@@ -2378,12 +2401,12 @@ body:has(.login-page) .chat-launch { display: none; }
 (function () {
     'use strict';
 
-    /* ---- المفتاح: مفتاح متصفح عام (بيتقرا من الصفحة زي أي مفتاح فرونت-إند).
-       مشفّر base64 عشان سكانر الأسرار في جيت هاب ميقفلوش الريبو — ده مش سر. ---- */
-    const LLM_API_KEY = atob('c2stb3ItdjEtYjVjZjMwMTIzMzk4OWExZmYxNTc5MjUxYTZiYTQwZDQzNDhlZWU4YTBkZjVkZGU3YjVlN2RhMTBlODM1YTY3Yw==');
-    const MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
-    const FALLBACK_MODEL = 'openrouter/free';
-
+    const BUILD_TAG = 'v7';
+    const CHAT_ENDPOINT = '';
+    const CHAT_GOOGLE_CLIENT_ID = '';
+    let googleCredential = '';
+    let signInReady;
+    let chatMode = 'local';
     const STORE_KEY = 'maktabti-chat-v1';
     const DB_NAME = 'maktabti';
     const MAX_STORED = 60;
@@ -2558,7 +2581,7 @@ body:has(.login-page) .chat-launch { display: none; }
             return 'تصنيفاتك:\n' + Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([name, n]) => `${name}: ${n}`).join('\n');
         }
 
-        if (has('تقدم', 'تقد', 'ملخص', 'حاله', 'وضعي', 'احصائ')) {
+        if (has('قرايتي', 'تقدم', 'تقد', 'ملخص', 'حاله', 'وضعي', 'احصائ')) {
             const goal = (settings && settings.goal) || 2;
             const thisMonth = finishedInMonth(books);
             const avg = reading.length ? Math.round(reading.reduce((sum, b) => sum + pctOf(b), 0) / reading.length) : 0;
@@ -2575,59 +2598,77 @@ body:has(.login-page) .chat-launch { display: none; }
         return null;
     }
 
-    const NEEDS_KEY = 'المساعد الذكي محتاج تفعيل لسه — المفتاح بيتظبط حالًا.\n'
-        + 'في الوقت ده أقدر أجاوبك من مكتبتك على طول: «بقرأ إيه دلوقتي؟»، «كام كتاب خلصت الشهر ده؟»، «اقترحيلي كتاب»، «إيه الجمل اللي حفظتها؟»، «لخّصيلي تقدّمي».';
-
-    /* ---------------- model ---------------- */
-    function systemPrompt(context) {
-        return [
-            'انت «رفيق المعرفة»، رفيق قراءة عربي بيعرف الأدب والكتب في الدنيا كلها، وصاحبته اسمها منة.',
-            'بتتكلم مصري بسيط، دافي، ومختصر. جمل قصيرة من غير مقدمات طويلة.',
-            'تقدر تتكلم عن أي كتاب أو رواية أو أديب أو فكرة، وتناقش الحبكة والشخصيات والمواضيع والترجمات، وترشّح كتب مش على رفّها.',
-            'بيانات رفّها اللي تحت سياق إضافي بس: استخدمها لما السؤال عنها (وصلت فين في القراية، إيه اللي بتقرأه، جملها المحفوظة، هدف الشهر) — مش سقف لمعرفتك.',
-            'لو سألتك عن حاجة مش متأكد منها قول إنك مش متأكد بدل ما تخترع تفاصيل أو اقتباسات.',
-            'ممنوع تعدلي أو تضيفي أو تمسحي أي كتاب أو جملة في مكتبتها — الحفظ والحذف بإيدها هي بس.',
-            'متكتبيش كود ولا روابط، ومتطلبيش منها أي بيانات شخصية.',
-            '',
-            'بيانات رفّها (سياق إضافي):',
-            context,
-        ].join('\n');
-    }
-
-    async function askModel(history, question, context, model) {
-        const messages = [{ role: 'system', content: systemPrompt(context) }];
-        history
-            .filter(m => m.role === 'user' || m.role === 'bot')
-            .slice(-MAX_TURNS * 2)
-            .forEach(m => messages.push({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
-        messages.push({ role: 'user', content: question });
-
-        const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${LLM_API_KEY}`,
-                'X-Title': 'Maktabti',
-            },
-            body: JSON.stringify({ model, messages, temperature: 0.7, max_tokens: 900 }),
-        });
-        if (!response.ok) {
-            const text = await response.text().catch(() => '');
-            throw new Error(`llm ${response.status}: ${text.slice(0, 160)}`);
-        }
-        const data = await response.json();
-        const answer = (((data.choices || [])[0] || {}).message || {}).content || '';
-        if (!answer.trim()) throw new Error('llm: empty answer');
-        return answer.trim();
-    }
-
-    async function askWithFallback(history, question, context) {
+    const CARD_KEY = 'maktabti-book-cards-v1';
+    const publishedCards = [{"title":"سقطرى","author":"حنان لاشين","publisher":"عصير الكتب للترجمة والنشر والتوزيع","year":2021,"series":"مملكة البلاغة، الجزء الخامس","isbn":"9789779921686","summary":"النبذة بتبدأ بشابة عندها ٢١ سنة، قلقة من اللي بيخبط على باب أوضتها. لما الضيف يدخل، بتبدأ تحكيله أسرار بترجع لعشر سنين فاتوا. الناشر بيصنّفها فانتازيا ومغامرة.","url":"https://www.aseeralkotb.com/ar/books/%D8%B3%D9%82%D8%B7%D8%B1%D9%89"},{"title":"أوراق شمعون المصري","author":"أسامة عبد الرءوف الشاذلي","publisher":"الرواق للنشر والتوزيع","year":2021,"series":null,"isbn":"9789778241068","summary":"الرواية بتتقدّم في صورة أوراق كتبها شمعون بن زخاري، الملقّب بشمعون المصري. بيروي فيها أخبار بني إسرائيل في البرية، من عبور البحر لحد وفاة موسى بن عمران، وبيفرّق بين اللي شافه بنفسه واللي سمعه من ناس بيثق فيهم.","url":"https://alrewaqpublishing.com/product/%D8%A3%D9%88%D8%B1%D8%A7%D9%82-%D8%B4%D9%85%D8%B9%D9%88%D9%86-%D8%A7%D9%84%D9%85%D8%B5%D8%B1%D9%8A/"}];
+    const cardNorm = text => normalize(text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    function readCards() {
         try {
-            return await askModel(history, question, context, MODEL);
-        } catch (err) {
-            console.warn('chat model:', err);
-            return askModel(history, question, context, FALLBACK_MODEL);
-        }
+            const saved = JSON.parse(localStorage.getItem(CARD_KEY) || '[]');
+            return Array.isArray(saved) ? saved.filter(c => c && typeof c.title === 'string' && typeof c.notes === 'string') : [];
+        } catch { return []; }
+    }
+    function matchCard(question) {
+        const query = ` ${cardNorm(question)} `;
+        const found = [...publishedCards, ...readCards()].filter(c => {
+            const title = cardNorm(c.title);
+            return title && query.includes(` ${title} `);
+        });
+        const titles = new Set(found.map(c => cardNorm(c.title)));
+        return titles.size === 1 ? found[0] : null;
+    }
+    function cardAnswer(question, card) {
+        if (card.notes) return { text: `الملاحظات اللي حفظتيها عندك عن «${card.title}»:\n${card.notes}\n\nلو السؤال عن تفصيلة مش موجودة في ملاحظاتك، معنديش مصدر تاني أأكدها منه.` };
+        const q = cardNorm(question);
+        const fields = [
+            [/المولف|الكاتبه|الكاتب|مين كتب|تاليف/, card.author, 'المؤلف'],
+            [/الناشر|دار النشر/, card.publisher, 'الناشر'],
+            [/سنه النشر|اتنشر امتي|سنه كام|صدرت امتي/, card.year, 'سنة النشر'],
+            [/سلسله|الجزء الكام|جزء كام/, card.series, 'السلسلة'],
+            [/isbn|الترقيم|الرقم الدولي/, card.isbn, 'ISBN'],
+        ];
+        const requested = fields.filter(([pattern]) => pattern.test(q));
+        const overview = /رايك|كلمني|احكيلي|ملخص|نبذه|عن ايه|بتتكلم عن|حكايه|ايه قص/.test(q)
+            || q === cardNorm(card.title);
+        let text = `«${card.title}»`;
+        if (requested.length) {
+            for (const [, value, label] of requested) text += `\n${label}: ${value ?? 'مش مذكور في صفحة الناشر'}`;
+        } else if (overview && !/النهايه|نهايتها|مات|فصل|اقتباس|الابطال|الشخصيات/.test(q)) {
+            text += ` لـ${card.author}${card.series ? `، ${card.series}` : ''}.\n${card.summary}`;
+        } else text += '\nالنبذة اللي على صفحة الناشر ما بتغطيش السؤال ده. لو حابة، احكيلي عن الجزء اللي بتسألي عنه.';
+        return { text, source: true, title: card.title };
+    }
+    function titleHint(question) {
+        return (question.match(/[«"]([^»"]{2,100})[»"]/) || [])[1] || '';
+    }
+    function teachForm(hint) {
+        const form = document.createElement('form');
+        form.className = 'chat-teach';
+        form.innerHTML = `<label>عنوان الكتاب<input maxlength="100" required></label>
+            <label>سطرين عن الكتاب<textarea maxlength="600" rows="3" required></textarea></label>
+            <p>الملاحظات بتتحفظ على المتصفح ده بس.</p>
+            <button class="chat-chip" type="submit">احفظي البطاقة</button>
+            <span class="chat-teach-status" role="status"></span>`;
+        const titleInput = form.querySelector('input');
+        const notesInput = form.querySelector('textarea');
+        const status = form.querySelector('[role="status"]');
+        titleInput.value = hint;
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            const title = titleInput.value.trim();
+            const notes = notesInput.value.trim();
+            if (cardNorm(title).length < 2 || !notes) { status.textContent = 'اكتبي اسم الكتاب وملاحظاتك الأول.'; return; }
+            if (publishedCards.some(c => cardNorm(c.title) === cardNorm(title))) {
+                status.textContent = 'الكتاب ده ليه بطاقة من الناشر بالفعل.'; return;
+            }
+            const existing = readCards();
+            if (existing.some(c => cardNorm(c.title) === cardNorm(title))) { status.textContent = 'فيه بطاقة محفوظة بالعنوان ده بالفعل.'; return; }
+            if (existing.length >= 250) { status.textContent = 'وصلتي للحد الأقصى للبطاقات على المتصفح ده.'; return; }
+            try { localStorage.setItem(CARD_KEY, JSON.stringify([...existing, { title, notes }])); }
+            catch { status.textContent = 'المتصفح ما حفظش البطاقة. جرّبي تاني في نافذة عادية.'; return; }
+            form.replaceChildren(status);
+            status.textContent = `اتحفظت بطاقة «${title}» على المتصفح ده.`;
+        });
+        return form;
     }
 
     /* ---------------- chat state ---------------- */
@@ -2664,6 +2705,66 @@ body:has(.login-page) .chat-launch { display: none; }
         document.body.appendChild(button);
     }
 
+    function mountSignIn() {
+        if (!CHAT_ENDPOINT || !CHAT_GOOGLE_CLIENT_ID || googleCredential || !panel || chatMode !== 'general') return;
+        const host = panel.querySelector('.chat-sign-in');
+        const signedIn = ({ credential }) => {
+            if (typeof credential === 'string') googleCredential = credential;
+            const visibleHost = panel?.querySelector('.chat-sign-in');
+            if (visibleHost) visibleHost.replaceChildren();
+            const badge = panel?.querySelector('.chat-status');
+            if (badge && googleCredential) {
+                badge.dataset.state = 'on';
+                badge.textContent = `بطاقات وشات عام · ${BUILD_TAG}`;
+            }
+        };
+        if (!signInReady) signInReady = new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = 'https://accounts.google.com/gsi/client';
+            script.async = true;
+            script.onload = () => {
+                if (!window.google?.accounts?.id) { reject(Error('Google sign-in unavailable')); return; }
+                window.google.accounts.id.initialize({ client_id: CHAT_GOOGLE_CLIENT_ID, callback: signedIn, auto_select: false });
+                resolve(window.google.accounts.id);
+            };
+            script.onerror = reject;
+            document.head.appendChild(script);
+        }).catch(() => { signInReady = null; return null; });
+        signInReady.then(id => {
+            if (!host?.isConnected || googleCredential || chatMode !== 'general') return;
+            if (!id) { host.textContent = 'الدخول بجوجل مش متاح دلوقتي. البطاقات لسه شغالة.'; return; }
+            host.textContent = '';
+            const button = document.createElement('div');
+            host.append(button);
+            id.renderButton(button, { theme: 'outline', size: 'medium', locale: 'ar', text: 'signin_with' });
+        });
+    }
+
+    async function askGeneral(question) {
+        const response = await fetch(CHAT_ENDPOINT, {
+            method: 'POST', redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(40000),
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${googleCredential}` },
+            body: JSON.stringify({ question }),
+        });
+        if (response.status === 401) { googleCredential = ''; syncMode(); throw Error('sign_in'); }
+        if (response.status === 429) throw Error('limit');
+        if (!response.ok) throw Error('unavailable');
+        const { answer } = await response.json();
+        if (!answer || typeof answer !== 'string') throw Error('unavailable');
+        return answer;
+    }
+
+    function syncMode() {
+        if (!panel) return;
+        const general = chatMode === 'general';
+        panel.querySelectorAll('[data-chat-mode]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.chatMode === chatMode)));
+        panel.querySelector('.chat-privacy').hidden = !general;
+        panel.querySelector('.chat-suggestions')?.toggleAttribute('hidden', general);
+        panel.querySelector('.chat-input').placeholder = general ? 'اكتبي سؤال عام عن الكتب…' : 'اسألي عن رفّك أو بطاقات الكتب…';
+        if (!general) panel.querySelector('.chat-sign-in').replaceChildren();
+        else mountSignIn();
+    }
+
     function openPanel() {
         if (panel) return;
         panel = document.createElement('div');
@@ -2674,18 +2775,34 @@ body:has(.login-page) .chat-launch { display: none; }
                     <span class="chat-mark">${ICONS.bot}</span>
                     <div class="chat-head-text">
                         <p class="chat-title">رفيق المعرفة</p>
-                        <span class="chat-status" data-state="${LLM_API_KEY ? 'on' : 'off'}"><i></i>${LLM_API_KEY ? 'متصل' : 'محتاج تفعيل'}</span>
+                        <span class="chat-status" data-state="off"><i></i>${googleCredential ? 'بطاقات وشات عام' : 'بطاقات ورف محلي'} · ${BUILD_TAG}</span>
                     </div>
                     <button class="chat-close" type="button" aria-label="إغلاق">${ICONS.close}</button>
                 </header>
+                ${CHAT_ENDPOINT && CHAT_GOOGLE_CLIENT_ID ? `<div class="chat-modes" aria-label="نوع الشات">
+                    <button type="button" class="chat-chip" data-chat-mode="local" aria-pressed="true">على الجهاز</button>
+                    <button type="button" class="chat-chip" data-chat-mode="general" aria-pressed="false">الشات العام</button>
+                </div>` : ''}
                 <div class="chat-body" id="chat-body"></div>
-                <div class="chat-chips">${SUGGESTIONS.map(s => `<button class="chat-chip" type="button" data-say="${s}">${s}</button>`).join('')}</div>
+                <div class="chat-chips chat-suggestions">${SUGGESTIONS.map(s => `<button class="chat-chip" type="button" data-say="${s}">${s}</button>`).join('')}</div>
+                <p class="chat-privacy" hidden>لو بعتّي سؤال عام، نص السؤال هيمر بـCloudflare ومزوّد الشات. ما تكتبيش بيانات شخصية. الأسئلة عن رفّك والبطاقات بتفضل على جهازك.</p>
+                <div class="chat-sign-in"></div>
                 <form class="chat-compose">
                     <textarea class="chat-input" rows="1" placeholder="اكتبي سؤالك عن مكتبتك…" aria-label="رسالتك"></textarea>
                     <button class="chat-send" type="submit" aria-label="إرسال">${ICONS.send}</button>
                 </form>
             </div>`;
         document.body.appendChild(panel);
+        chatMode = 'local';
+        syncMode();
+        panel.querySelectorAll('[data-chat-mode]').forEach(btn => btn.addEventListener('click', () => {
+            if (busy) return;
+            const input = panel.querySelector('.chat-input');
+            input.value = '';
+            input.style.height = 'auto';
+            chatMode = btn.dataset.chatMode;
+            syncMode();
+        }));
 
         panel.addEventListener('click', event => {
             if (event.target === panel) closePanel();
@@ -2736,6 +2853,31 @@ body:has(.login-page) .chat-launch { display: none; }
         const text = document.createElement('div');
         text.className = 'chat-bubble';
         text.textContent = msg.text;
+        if (msg.source) {
+            const card = publishedCards.find(c => c.title === msg.title);
+            if (card) {
+                const source = document.createElement('a');
+                source.href = card.url;
+                source.target = '_blank';
+                source.rel = 'noopener noreferrer';
+                source.className = 'chat-source';
+                source.textContent = `المصدر: ${card.publisher}`;
+                text.appendChild(source);
+            }
+        }
+        if (msg.teach === true) {
+            const teach = document.createElement('button');
+            teach.type = 'button';
+            teach.className = 'chat-chip chat-teach-button';
+            teach.textContent = 'علّمني الكتاب ده';
+            teach.addEventListener('click', () => {
+                const form = teachForm(typeof msg.hint === 'string' ? msg.hint : '');
+                teach.replaceWith(form);
+                form.querySelector('input').focus();
+                form.scrollIntoView({ block: 'nearest' });
+            });
+            text.appendChild(teach);
+        }
         row.appendChild(text);
         return row;
     }
@@ -2768,43 +2910,73 @@ body:has(.login-page) .chat-launch { display: none; }
         sendButton.disabled = true;
         paint();
 
+        const query = cardNorm(text);
+        const card = matchCard(text);
+        const shelfQuestion = /رفي|رفي انا|الرف|مكتبتي|مكتبتي انا|كتبي|الكتب اللي عندي|اللي عندي|قرايتي|قراءتي|تقدمي|وصلت فين|حفظتها|حفظتهم|اقتباساتي|ملاحظاتي|جملتي|بقرا ايه|الشهر ده|عدد الكتب/.test(query);
         let answer;
-        try {
-            const shelf = await readShelf();
-            const context = shelfContext(shelf);
-            if (LLM_API_KEY) {
+        if (card && !shelfQuestion) {
+            answer = cardAnswer(text, card);
+        } else if (shelfQuestion) {
+            try {
+                const shelf = await readShelf();
+                answer = { text: localAnswer(text, shelf) || 'اسأليني عن تقدّمك، الكتب اللي بتقرأيها، أو الجمل اللي حفظتيها.' };
+            } catch { answer = { text: 'مش قادر أقرأ الرف من المتصفح ده دلوقتي.' }; }
+        } else {
+            answer = { text: 'معنديش بطاقة للكتاب ده. لو حابة، اكتبي عنوانه وسطرين عنه عشان أفتكرهم هنا.', teach: true, hint: titleHint(text) };
+            if (chatMode === 'general' && CHAT_ENDPOINT && googleCredential) {
                 try {
-                    answer = await askWithFallback(messages.slice(0, -1), text, context);
+                    const response = await askGeneral(text);
+                    answer.text = response;
+                    answer.teach = /مش عارف|مش متأكد|معنديش/.test(response);
                 } catch (err) {
-                    console.warn('chat:', err);
-                    answer = localAnswer(text, shelf)
-                        || 'مش قادر أوصل للمساعد الذكي دلوقتي. جرّبي تاني بعد شوية — أو اسأليني عن حاجة من مكتبتك زي «بقرأ إيه دلوقتي؟».';
+                    answer.text = (err.message === 'limit' ? 'الشات العام وصل لحد الاستخدام دلوقتي.' : 'الشات العام مش متاح دلوقتي.') + ' تقدري تستخدمي بطاقات الكتب أو تضيفي بطاقة جديدة.';
                 }
-            } else {
-                answer = localAnswer(text, shelf) || NEEDS_KEY;
+            } else if (chatMode === 'general' && CHAT_ENDPOINT) {
+                answer.text += ' ولو عايزة تستخدمي الشات العام، ادخلي بجوجل من تحت.';
             }
-        } catch (err) {
-            console.warn('chat shelf:', err);
-            answer = 'مش قادر أقرأ مكتبتك من المتصفح ده دلوقتي. افتحي التطبيق من الرابط الأساسي وجرّبي تاني.';
         }
 
         busy = false;
         if (panel) panel.querySelector('.chat-send').disabled = false;
-        messages.push({ role: 'bot', text: answer });
+        messages.push({ role: 'bot', ...answer });
         saveHistory();
         paint();
         if (panel) panel.querySelector('.chat-input').focus();
+    }
+
+    /* ---------------- build tag on the shelf ---------------- */
+    function stampBuildTag() {
+        const app = document.getElementById('app');
+        if (!app) return;
+        if (document.querySelector('.build-tag')) return;
+        const host = app.querySelector('.topbar-side') || app.querySelector('.topbar') || app.querySelector('.page');
+        if (!host) return;
+        const tag = document.createElement('span');
+        tag.className = 'build-tag';
+        tag.textContent = BUILD_TAG;
+        host.appendChild(tag);
+    }
+
+    function watchBuildTag() {
+        stampBuildTag();
+        const app = document.getElementById('app');
+        if (app) new MutationObserver(stampBuildTag).observe(app, { childList: true, subtree: true });
+        let ticks = 0;
+        const timer = setInterval(() => {
+            stampBuildTag();
+            if (++ticks > 12 || document.querySelector('.build-tag')) clearInterval(timer);
+        }, 1000);
     }
 
     /* ---------------- boot ---------------- */
     function boot() {
         if (!document.body) return;
         buildLauncher();
+        watchBuildTag();
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
     else boot();
 })();
-
 </script>
 </body>
 </html>
